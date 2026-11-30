@@ -52,7 +52,7 @@ The system SHALL stop the stream and show an error in the control window when th
 
 #### Scenario: Device reconnected
 - **WHEN** the same device is reconnected after a disconnect
-- **THEN** the user can select it again and resume capture without restarting the app
+- **THEN** the user can start the stream again without restarting the app
 
 ### Requirement: Remember the last source
 The system SHALL remember the last selected device and capture mode, and SHALL select them again on the next start when the device is connected and still reports that mode.

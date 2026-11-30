@@ -7,11 +7,26 @@ Gives the user one small window to choose the source, its settings and the frame
 ## ADDED Requirements
 
 ### Requirement: Control window settings
-The control window SHALL provide these settings: device, capture mode, game frame rate (Auto, 30, 40, 60), "Source is HDR" when the format does not identify it, frame generation (Off and the offered multipliers), and a Fullscreen button.
+The control window SHALL provide these settings: device, capture mode, game frame rate (Auto, 30, 40, 60), "Source is HDR" when the format does not identify it, frame generation (Off and the offered multipliers), a Start/Stop button and a Fullscreen button.
 
 #### Scenario: Window opened
 - **WHEN** the app starts
 - **THEN** the control window shows every listed setting, with choices that are not available yet disabled
+
+### Requirement: Start and stop the stream
+The control window SHALL let the user stop the running stream, and start the stream of the selected device and capture mode without choosing them again. Start SHALL be disabled while no connected device and reported mode are selected.
+
+#### Scenario: Start a restored source
+- **WHEN** the app starts with the saved device and mode selected and the user clicks Start
+- **THEN** the stream starts
+
+#### Scenario: Stop
+- **WHEN** the user clicks Stop while streaming
+- **THEN** the stream stops and the button reads Start
+
+#### Scenario: Nothing to start
+- **WHEN** no capture mode is selected
+- **THEN** Start is disabled
 
 ### Requirement: Only valid choices are selectable
 The control window SHALL present every setting as a choice from a list or a toggle, and SHALL NOT offer a free-form number input.
@@ -46,7 +61,7 @@ The control window SHALL show live stats at least once per second while streamin
 The control window SHALL show errors from capture, playback and frame generation as readable messages, and SHALL clear each one when its cause is resolved.
 
 #### Scenario: Error resolved
-- **WHEN** a device disconnect error is shown and the device is reconnected and selected again
+- **WHEN** a device disconnect error is shown and the device is reconnected and the stream is started again
 - **THEN** the error is cleared
 
 ### Requirement: Settings persist

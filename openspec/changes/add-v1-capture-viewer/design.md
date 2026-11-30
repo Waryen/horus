@@ -114,7 +114,7 @@ The source reader's audio stream is played on the default output device through 
 
 ### D8. Control panel contract
 
-The UI holds no pipeline logic. React calls Tauri commands (`list_devices`, `set_source`, `set_capture_mode`, `set_game_fps`, `set_hdr_source`, `set_frame_gen`, `set_fullscreen`) and listens for events (`state`, `stats`, `error`). The `core` crate decides which choices are valid (for example the offered multipliers), and the UI only renders what it receives. Settings are saved in the Tauri app data directory and restored on start.
+The UI holds no pipeline logic. React calls Tauri commands (`list_devices`, `set_source`, `set_capture_mode`, `set_game_fps`, `set_hdr_source`, `set_frame_gen`, `set_fullscreen`, `start`, `stop`) and listens for events (`state`, `stats`, `error`). The `core` crate decides which choices are valid (for example the offered multipliers), and the UI only renders what it receives. Settings are saved in the Tauri app data directory and restored on start. Choosing a capture mode starts the stream. `start` covers the cases where the source is already selected (after a restart, a reconnect or closing the video window), since choosing the same value in a dropdown does nothing.
 
 ### D9. Testing
 

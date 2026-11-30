@@ -71,8 +71,8 @@
 
 ## 10. Control panel (Tauri and React)
 
-- [ ] 10.1 Implement Tauri commands (`list_devices`, `set_source`, `set_capture_mode`, `set_game_fps`, `set_hdr_source`, `set_frame_gen`, `set_fullscreen`) and events (`state`, `stats`, `error`); verify Rust unit tests for command validation against `core` rules
-- [ ] 10.2 Build the React control window with all settings as dropdowns or toggles and the read-only output; verify Vitest component tests show only offered choices and the derived output frame rate
+- [x] 10.1 Implement Tauri commands (`list_devices`, `set_source`, `set_capture_mode`, `set_game_fps`, `set_hdr_source`, `set_frame_gen`, `set_fullscreen`, `start`, `stop`) and events (`state`, `stats`, `error`); verify Rust unit tests for command validation against `core` rules
+- [x] 10.2 Build the React control window with all settings as dropdowns or toggles, the Start/Stop button and the read-only output; verify Vitest component tests show only offered choices and the derived output frame rate
 - [ ] 10.3 Show live stats once per second and readable errors that clear when resolved; verify Vitest tests with mocked events
 - [ ] 10.4 Persist settings in the app data directory and restore them on start (fullscreen off, multiplier fallback); verify a Rust test of save and restore and a manual restart on Windows
 
