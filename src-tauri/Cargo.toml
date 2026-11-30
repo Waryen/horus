@@ -1,0 +1,13 @@
+[package]
+name = "horus"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+core = { path = "../crates/core" }
+win = { path = "../crates/win" }
+tauri = { version = "2", features = [] }

@@ -1,0 +1,11 @@
+[package]
+name = "core"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+# Not `core`: that would shadow the built-in crate in every dependent.
+[lib]
+name = "horus_core"
+
+[dependencies]
