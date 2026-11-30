@@ -365,6 +365,9 @@ dependencies = [
 [[package]]
 name = "core"
 version = "0.0.0-dev"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "core-foundation"
@@ -1194,6 +1197,8 @@ name = "horus"
 version = "0.0.0-dev"
 dependencies = [
  "core",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "win",

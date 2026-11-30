@@ -2,6 +2,8 @@
 
 use std::collections::VecDeque;
 
+use serde::{Deserialize, Serialize};
+
 /// Mean absolute luma difference (0..=1) at or below which a frame repeats the previous one.
 // ponytail: guessed noise floor; calibrate on the 4K S, then tune via `Cadence::new`.
 pub const DEFAULT_REPEAT_THRESHOLD: f32 = 0.002;
@@ -11,12 +13,16 @@ const COMMON_RATES: [u32; 7] = [24, 25, 30, 40, 50, 60, 120];
 const SNAP: f64 = 1.5;
 
 /// The user's game frame rate setting.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GameFps {
     #[default]
+    #[serde(rename = "auto")]
     Auto,
+    #[serde(rename = "30")]
     Fps30,
+    #[serde(rename = "40")]
     Fps40,
+    #[serde(rename = "60")]
     Fps60,
 }
 

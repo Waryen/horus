@@ -1,0 +1,22 @@
+:root {
+  color-scheme: light dark;
+  font: 14px system-ui, sans-serif;
+}
+label {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.75rem;
+}
+dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.25rem 1rem;
+}
+dd {
+  margin: 0;
+  text-align: right;
+}
+[role="alert"] {
+  color: light-dark(#b00020, #ff8a95);
+}

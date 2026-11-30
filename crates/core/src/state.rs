@@ -1,9 +1,12 @@
 //! The settings and pipeline state machine behind the control window.
 
+use serde::{Deserialize, Serialize};
+
 use crate::cadence::GameFps;
 use crate::multiplier::{self, Multiplier};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Mode {
     pub width: u32,
     pub height: u32,
@@ -12,7 +15,7 @@ pub struct Mode {
     pub fps_den: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Device {
     pub id: String,
     pub name: String,
@@ -20,7 +23,8 @@ pub struct Device {
 }
 
 /// What is saved between runs.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub device: Option<String>,
     pub mode: Option<Mode>,
@@ -42,6 +46,9 @@ pub enum Event {
     SetGameFps(GameFps),
     SetHdrSource(bool),
     SetMultiplier(Multiplier),
+    SetFullscreen(bool),
+    /// Size of the video window's drawing area.
+    VideoSize(u32, u32),
     Detected(u32),
     /// Refresh rate of the monitor showing the video window.
     Refresh(f64),
@@ -66,6 +73,8 @@ pub struct State {
     settings: Settings,
     devices: Vec<Device>,
     streaming: bool,
+    fullscreen: bool,
+    video_size: Option<(u32, u32)>,
     detected_fps: Option<u32>,
     refresh_hz: f64,
     capture_error: Option<String>,
@@ -92,6 +101,20 @@ impl State {
 
     pub fn streaming(&self) -> bool {
         self.streaming
+    }
+
+    pub fn fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    pub fn video_size(&self) -> Option<(u32, u32)> {
+        self.video_size
+    }
+
+    /// Frames per second shown in the video window.
+    pub fn output_fps(&self) -> Option<u32> {
+        let fps = self.game_fps().filter(|_| self.streaming)?;
+        Some(fps * self.multiplier().factor())
     }
 
     pub fn capture_error(&self) -> Option<&str> {
@@ -163,6 +186,13 @@ impl State {
                 self.settings.multiplier = m;
                 self.frame_gen_error = None;
             }
+            Event::SetFullscreen(on) => {
+                if on && !self.streaming {
+                    return Err(Rejected::NoSource);
+                }
+                self.fullscreen = on;
+            }
+            Event::VideoSize(width, height) => self.video_size = Some((width, height)),
             Event::Detected(fps) => {
                 if self.streaming {
                     self.detected_fps = Some(fps);
@@ -218,6 +248,7 @@ impl State {
 
     fn stop(&mut self) {
         self.streaming = false;
+        self.fullscreen = false;
         self.detected_fps = None;
     }
 }
@@ -368,7 +399,8 @@ mod tests {
         assert_eq!(s.capture_error(), Some(DISCONNECTED));
         apply(&mut s, [Event::Devices(vec![card(&[HD, UHD])])]);
         assert_eq!(s.settings().mode, Some(HD));
-        apply(&mut s, [Event::SelectMode(HD)]);
+        apply(&mut s, [Event::Start]);
+        assert!(s.streaming());
         assert_eq!(s.capture_error(), None);
     }
 
@@ -406,6 +438,30 @@ mod tests {
         assert!(s.offered().is_empty());
         assert_eq!(s.frame_gen_unavailable(), Some("no GPU"));
         assert!(s.streaming());
+    }
+
+    #[test]
+    fn fullscreen_needs_a_stream_and_ends_with_it() {
+        let mut s = State::default();
+        let on = Event::SetFullscreen(true);
+        assert_eq!(s.apply(on), Err(Rejected::NoSource));
+        let mut s = streaming();
+        apply(&mut s, [Event::SetFullscreen(true)]);
+        assert!(s.fullscreen());
+        apply(&mut s, [Event::Stop]);
+        assert!(!s.fullscreen());
+    }
+
+    #[test]
+    fn output_rate_follows_game_rate_and_multiplier() {
+        let mut s = streaming();
+        assert_eq!(s.output_fps(), Some(30));
+        apply(&mut s, [Event::SetMultiplier(X2)]);
+        assert_eq!(s.output_fps(), Some(60));
+        apply(&mut s, [Event::VideoSize(1280, 720)]);
+        assert_eq!(s.video_size(), Some((1280, 720)));
+        apply(&mut s, [Event::Stop]);
+        assert_eq!(s.output_fps(), None);
     }
 
     #[test]

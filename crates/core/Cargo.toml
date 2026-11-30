@@ -9,3 +9,4 @@ publish.workspace = true
 name = "horus_core"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
