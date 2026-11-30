@@ -1,0 +1,7 @@
+#!/bin/sh
+# Optional. Enable with: git config core.hooksPath .githooks
+# Checks the working tree, not the exact commits being pushed.
+set -e
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test -p core

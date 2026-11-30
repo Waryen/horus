@@ -1,0 +1,79 @@
+name: ci
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  commits:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: scripts/check-commits.sh "$BEFORE..HEAD"
+        env:
+          BEFORE: ${{ github.event.before }}
+
+  # Path filter as a job, not `on.paths`: a skipped job still satisfies a required check.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.diff.outputs.windows }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # An unknown base (new branch, force push) builds everything.
+          if files=$(git diff --name-only "$BASE" HEAD) && ! grep -qvE '^(ui/|openspec/)|\.md$' <<<"$files"; then
+            echo windows=false >>"$GITHUB_OUTPUT"
+          else
+            echo windows=true >>"$GITHUB_OUTPUT"
+          fi
+
+  ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p core --all-targets -- -D warnings
+      - run: cargo test -p core
+      - run: cargo llvm-cov -p core --fail-under-lines 75
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - run: npm test
+        working-directory: ui
+
+  windows:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.windows != 'false' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
