@@ -11,6 +11,12 @@ cargo test -p core
 cd ui && npm install && npm test
 ```
 
+Test clips for the pipeline are generated, never committed (needs `ffmpeg` on `PATH`):
+
+```
+cargo xtask fixtures
+```
+
 ## Contribute
 
 `dev` is the trunk: target it with pull requests. Commit messages follow

@@ -1,5 +1,63 @@
-fn main() {
-    // Tasks (fixtures, gpu-check) are added with the features they check.
-    eprintln!("no xtask commands yet");
-    std::process::exit(1);
+//! Developer tasks: `cargo xtask <command>`.
+
+use std::path::Path;
+use std::process::{Command, ExitCode};
+
+fn main() -> ExitCode {
+    // Tasks (gpu-check) are added with the features they check.
+    match std::env::args().nth(1).as_deref() {
+        Some("fixtures") => match fixtures() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => {
+            eprintln!("usage: cargo xtask fixtures");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Writes the test clips into `fixtures/` (git-ignored) with the `ffmpeg` on `PATH`.
+fn fixtures() -> Result<(), String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    // Near-lossless, but not `-qp 0`: Media Foundation cannot decode lossless H.264.
+    let sdr = "-c:v libx264 -preset veryfast -crf 10 -profile:v high -pix_fmt yuv420p";
+    let hdr = "-c:v libx265 -preset ultrafast -crf 12 -tag:v hvc1 -pix_fmt yuv420p10le \
+               -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc \
+               -x265-params colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc";
+    // Name, size, content frame rate (the signal is always 60), encoder.
+    for (name, width, height, content_fps, encoder) in [
+        ("30in60_1080p", 1920, 1080, 30, sdr),
+        ("60_1080p", 1920, 1080, 60, sdr),
+        ("40in60_1080p", 1920, 1080, 40, sdr),
+        ("hdr10_4k60", 3840, 2160, 60, hdr),
+    ] {
+        // A full-height white bar crossing a quarter of the width per second. Full height so
+        // that one step of motion stays well above the repeated-frame threshold.
+        let graph = format!(
+            "color=black:s={width}x{height}:r={content_fps}:d=3[bg];\
+             color=white:s={bar}x{height}:r={content_fps}[bar];\
+             [bg][bar]overlay=x='mod(t*{speed},W-w)':shortest=1,fps=60",
+            bar = width / 8,
+            speed = width / 4,
+        );
+        let file = dir.join(format!("{name}.mp4"));
+        let status = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(["-filter_complex", &graph])
+            .args(encoder.split_whitespace())
+            .arg(&file)
+            .status()
+            .map_err(|e| format!("could not run ffmpeg: {e}"))?;
+        if !status.success() {
+            return Err(format!("ffmpeg failed on {name}: {status}"));
+        }
+        println!("{}", file.display());
+    }
+    Ok(())
 }

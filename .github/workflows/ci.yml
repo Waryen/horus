@@ -76,4 +76,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace
+      - run: cargo test --workspace
+      - name: Install ffmpeg
+        run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --no-progress -y }
+      - run: cargo xtask fixtures
       - run: cargo clippy --workspace --all-targets -- -D warnings
