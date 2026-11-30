@@ -44,7 +44,7 @@ The system SHALL offer frame generation as a choice of Off, x2, x3 or x4, and SH
 - **THEN** no frames are generated and the stream is shown as captured
 
 ### Requirement: Offer only multipliers that fit the display
-The system SHALL offer a multiplier only when the resulting output frame rate is no higher than the refresh rate of the monitor showing the video window and divides that refresh rate evenly.
+The system SHALL offer a multiplier only when the resulting output frame rate is no higher than the refresh rate of the monitor showing the video window. The output frame rate does not need to divide the refresh rate evenly.
 
 #### Scenario: 60 Hz display
 - **WHEN** the game frame rate is 30 fps and the video window is on a 60 Hz monitor
@@ -52,14 +52,14 @@ The system SHALL offer a multiplier only when the resulting output frame rate is
 
 #### Scenario: 144 Hz display
 - **WHEN** the game frame rate is 30 fps and the video window is on a 144 Hz monitor
-- **THEN** Off, x2 and x4 are offered, and x3 is not
+- **THEN** Off, x2, x3 and x4 are offered
 
 #### Scenario: Video window moved to another monitor
 - **WHEN** the video window moves to a monitor where the selected multiplier no longer fits
 - **THEN** the system switches to the highest multiplier that fits and the control window shows the change
 
 ### Requirement: Real frames shown unchanged at even intervals
-The system SHALL show every real game frame unchanged and SHALL space real and generated frames at even intervals of one over the output frame rate.
+The system SHALL show every real game frame unchanged and SHALL space real and generated frames at even intervals of one over the output frame rate. When the refresh rate is not a multiple of the output frame rate, on-screen times follow the display's refresh cycles and MAY be uneven.
 
 #### Scenario: Frame pacing at x2
 - **WHEN** a 30 fps game is shown at x2

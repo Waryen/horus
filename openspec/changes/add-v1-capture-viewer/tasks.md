@@ -6,7 +6,7 @@
 - [ ] 1.2 Create the `dev` branch as trunk and keep `main` as default; add a `main` ruleset (PRs only, required checks) and verify a direct push to `main` is rejected
 - [ ] 1.3 Add the CI workflow on `push` to `dev` and `pull_request`: ubuntu job (`fmt`, `clippy`, `cargo test -p core`, Vitest) and windows job (build, `clippy`), with `rust-cache`, path filters and `cancel-in-progress`; verify both jobs pass on a push to `dev`
 - [ ] 1.4 Add the conventional commit check on push to `dev`; verify a commit named `wip` is flagged and `feat: x` passes
-- [ ] 1.5 Add the optional `pre-push` hook script, Dependabot with `target-branch: dev`, and a PR template with the target-`dev` note and the `gpu-check` checkbox; document hook setup in README and verify the hook blocks a push with a failing `core` test
+- [x] 1.5 Add the optional `pre-push` hook script, Dependabot with `target-branch: dev`, and a PR template with the target-`dev` note and the `gpu-check` checkbox; document hook setup in README and verify the hook blocks a push with a failing `core` test
 
 ## 2. Spike 1: Media Foundation capture into D3D11 from Rust
 
@@ -20,16 +20,16 @@
 - [ ] 3.2 Interpolate between two D3D11 NV12 textures with fence sync; verify the midpoint frame of a moving test pattern places the object halfway
 - [ ] 3.3 Measure ms per frame for 1080p and 4K at x2 and x3; record results in design.md and set the per-resolution multiplier limit if 4K misses its frame budget
 - [ ] 3.4 Prototype the P010 to dithered NV12 PQ conversion, run FRUC on an HDR fixture, and compare banding against 10-bit source frames; record whether H1 is acceptable in design.md
-- [ ] 3.5 Read the NVIDIA Optical Flow SDK license on redistributing `NvFRUC.dll`; record in design.md whether the installer bundles it or the user supplies it
+- [x] 3.5 Read the NVIDIA Optical Flow SDK license on redistributing `NvFRUC.dll`; record in design.md whether the installer bundles it or the user supplies it
 
 ## 4. Core logic (`crates/core`)
 
-- [ ] 4.1 Implement repeated-frame classification and content frame rate estimation from per-frame difference values; verify unit tests cover 30-in-60, 60-in-60, 40 fps content, static images and noise
-- [ ] 4.2 Implement the game frame rate override (Auto, 30, 40, 60); verify unit tests show override replacing detection and Auto restoring it
-- [ ] 4.3 Implement the offered-multiplier rule (output no higher than refresh and dividing it evenly); verify unit tests for 60 Hz, 120 Hz, 144 Hz and 165 Hz at 30, 40 and 60 fps
-- [ ] 4.4 Implement frame scheduling (interpolation timestamps k/m and even present intervals); verify unit tests for x2, x3 and x4 timestamps and intervals
-- [ ] 4.5 Implement the A/V delay calculation from pipeline delays; verify unit tests show audio delay tracking video delay for each multiplier
-- [ ] 4.6 Implement the settings and pipeline state machine (start, stop, mode change, FG on/off, fallback multiplier, error states); verify unit tests for every transition
+- [x] 4.1 Implement repeated-frame classification and content frame rate estimation from per-frame difference values; verify unit tests cover 30-in-60, 60-in-60, 40 fps content, static images and noise
+- [x] 4.2 Implement the game frame rate override (Auto, 30, 40, 60); verify unit tests show override replacing detection and Auto restoring it
+- [x] 4.3 Implement the offered-multiplier rule (output no higher than refresh); verify unit tests for 60 Hz, 120 Hz, 144 Hz and 165 Hz at 30, 40 and 60 fps
+- [x] 4.4 Implement frame scheduling (interpolation timestamps k/m and even present intervals); verify unit tests for x2, x3 and x4 timestamps and intervals
+- [x] 4.5 Implement the A/V delay calculation from pipeline delays; verify unit tests show audio delay tracking video delay for each multiplier
+- [x] 4.6 Implement the settings and pipeline state machine (start, stop, mode change, FG on/off, fallback multiplier, error states); verify unit tests for every transition
 - [ ] 4.7 Add the `cargo-llvm-cov` gate at 75% line coverage on `core` to CI; verify the job fails when coverage drops below 75%
 
 ## 5. Capture (`crates/win`)
@@ -78,7 +78,7 @@
 
 ## 11. Release automation
 
-- [ ] 11.1 Add `cliff.toml` with pre-1.0 bump rules (feat and breaking bump minor, fix bumps patch); verify `git-cliff --bumped-version` on sample commits returns the expected versions
+- [x] 11.1 Add `cliff.toml` with pre-1.0 bump rules (feat and breaking bump minor, fix bumps patch); verify `git-cliff --bumped-version` on sample commits returns the expected versions
 - [ ] 11.2 Add the release workflow on push to `main`: compute version, stop when nothing to release, write the version into the workspace files, `tauri build`, tag, and create the GitHub Release with changelog, installer and SHA-256 checksums; verify with a first `dev` to `main` merge that `v0.1.0` and its release appear and the repository files still say `0.0.0-dev`
 - [ ] 11.3 Bundle or document `NvFRUC.dll` according to the license result from 3.5; verify a clean Windows install either finds the bundled DLL or explains how to provide it
 

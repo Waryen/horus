@@ -85,7 +85,7 @@ FRUC is loaded at runtime from `NvFRUC.dll` (the NVIDIA-recommended secure load)
 
 For multiplier `m`, each new source frame pair produces `m - 1` interpolated frames at timestamps `k/m` (k = 1..m-1). Frames are presented at even intervals of `1 / (game_fps * m)`. Interpolation needs the next source frame, so the added latency is at least one source frame interval plus processing time. The stats report this estimate.
 
-Offered multipliers: `m` is offered when `game_fps * m` is no more than the display refresh rate and the refresh rate is an integer multiple of `game_fps * m`. For example, at 30 fps on a 144 Hz display x2 (60) and x4 (120) are offered, but not x3 (90).
+Offered multipliers: `m` is offered when `game_fps * m` is no more than the display refresh rate (with a 0.5% tolerance, so 59.94 Hz counts as 60). The refresh rate does not need to be a multiple of the output: at 30 fps on a 144 Hz display x2 (60), x3 (90) and x4 (120) are all offered. Without VRR this shows uneven frame times, which is accepted so that 144 Hz and 165 Hz monitors get frame generation.
 
 Alternatives considered: RIFE on TensorRT (better quality, much heavier, a larger dependency, kept as a possible later backend). Writing a custom interpolator now (see D6).
 
@@ -168,6 +168,20 @@ push to main
 The version lives only in git tags. Repository files keep `0.0.0-dev`, so CI never commits back and `main` never diverges from `dev`. Before 1.0, `feat` and breaking changes bump the minor version, and `fix` bumps the patch version. A CI job on push to `dev` flags non-conventional commit messages, since nobody reviews commits.
 
 Alternatives considered: CI commits the bump to `main` and back-merges into `dev` (more machinery, with conflict risk). `release-please` and `semantic-release` (built around their own release PR on the default branch, which would add a second PR).
+
+## Spike findings
+
+### `NvFRUC.dll` redistribution (task 3.5)
+
+**Decision: the installer does not bundle `NvFRUC.dll`. The user supplies it.**
+
+Basis: the public [Optical Flow SDK 5.0 license](https://docs.nvidia.com/video-technologies/optical-flow-sdk/license/index.html) (NVIDIA DesignWorks SDK License, v. May 10, 2022), read 2026-11-30.
+
+- §1.c grants distribution of sample source code (and derivatives, in object form) only. It grants nothing for binaries.
+- §2.b mentions "distributable portions" without defining them. `NvFRUC.dll` and FRUC are not named, and no file list is given.
+- §4.b forbids distribution that is not expressly allowed. §4.e forbids use that would put the SDK under an open source license.
+
+Not checked: the PDF copy (not readable) and any license or redistributable list inside the SDK download, which needs a Developer Program login. If that package expressly allows redistribution, revisit this decision. This is a reading of the text, not legal advice.
 
 ## Risks / Trade-offs
 
