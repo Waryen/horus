@@ -30,7 +30,7 @@
 - [x] 4.4 Implement frame scheduling (interpolation timestamps k/m and even present intervals); verify unit tests for x2, x3 and x4 timestamps and intervals
 - [x] 4.5 Implement the A/V delay calculation from pipeline delays; verify unit tests show audio delay tracking video delay for each multiplier
 - [x] 4.6 Implement the settings and pipeline state machine (start, stop, mode change, FG on/off, fallback multiplier, error states); verify unit tests for every transition
-- [ ] 4.7 Add the `cargo-llvm-cov` gate at 75% line coverage on `core` to CI; verify the job fails when coverage drops below 75%
+- [x] 4.7 Add the `cargo-llvm-cov` gate at 75% line coverage on `core` to CI; verify the job fails when coverage drops below 75%
 
 ## 5. Capture (`crates/win`)
 
@@ -73,7 +73,7 @@
 
 - [x] 10.1 Implement Tauri commands (`list_devices`, `set_source`, `set_capture_mode`, `set_game_fps`, `set_hdr_source`, `set_frame_gen`, `set_fullscreen`, `start`, `stop`) and events (`state`, `stats`, `error`); verify Rust unit tests for command validation against `core` rules
 - [x] 10.2 Build the React control window with all settings as dropdowns or toggles, the Start/Stop button and the read-only output; verify Vitest component tests show only offered choices and the derived output frame rate
-- [ ] 10.3 Show live stats once per second and readable errors that clear when resolved; verify Vitest tests with mocked events
+- [x] 10.3 Show live stats once per second and readable errors that clear when resolved; verify Vitest tests with mocked events
 - [ ] 10.4 Persist settings in the app data directory and restore them on start (fullscreen off, multiplier fallback); verify a Rust test of save and restore and a manual restart on Windows
 
 ## 11. Release automation
