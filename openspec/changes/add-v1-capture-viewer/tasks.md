@@ -37,7 +37,7 @@
 - [ ] 5.1 Implement device listing, mode listing and hotplug notifications; verify on the 4K S that plugging and unplugging updates the list without restart
 - [ ] 5.2 Implement the frame-source trait with device and file implementations on the D3D11 source reader; verify a fixture file and the 4K S deliver frames through the same code path
 - [ ] 5.3 Implement disconnect detection and error reporting; verify unplugging during capture stops the stream with an error and the app keeps running
-- [ ] 5.4 Add `cargo xtask fixtures` generating the ffmpeg fixtures (30-in-60, true 60, 40 fps, 4K60 HDR10 P010) and run it in the Windows CI job; verify fixtures are generated and none are committed
+- [x] 5.4 Add `cargo xtask fixtures` generating the ffmpeg fixtures (30-in-60, true 60, 40 fps, 4K60 HDR10 P010) and run it in the Windows CI job; verify fixtures are generated and none are committed
 - [ ] 5.5 Add the GPU difference metric compute shader feeding cadence detection; verify the pipeline e2e test on WARP detects 30 fps on the 30-in-60 fixture and 60 fps on the true 60 fixture
 
 ## 6. Video window and presentation
