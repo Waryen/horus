@@ -1,0 +1,192 @@
+# Design
+
+## Context
+
+The project starts from an empty repository. See proposal.md for motivation and scope, and the specs for required behavior.
+
+Constraints that shape the approach:
+
+- Target hardware for development and testing: RTX 4070 Super (Ada) and Elgato Game Capture 4K S (USB, UVC class device).
+- A capture card only delivers finished pixels. Game-engine frame generation (DLSS Frame Generation through Streamline) needs motion vectors and depth from the game, so it cannot be used.
+- The NVIDIA FRUC library (Optical Flow SDK 4.0 and later) interpolates between two frames at any timestamp, uses the GPU optical flow hardware plus CUDA, works with Direct3D 11 textures, and accepts only 8-bit NV12 or ARGB surfaces. It needs a Turing or newer GPU and driver 511.65 or later. When an interpolated frame misses its quality bar it returns the previous frame and sets `bHasFrameRepetitionOccurred`.
+- Consoles keep a fixed HDMI refresh rate. A 30 fps PS5 game arrives in a 60 Hz signal with every frame repeated twice.
+- The developer works on macOS. The app builds and runs only on Windows.
+- The repository is public on GitHub. Hosted runners are free for public repositories but have no NVIDIA GPU and no capture device.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- Keep frames on the GPU from capture to present, with no CPU copies on the hot path.
+- Keep the frame generation off path as low latency as the platform allows (fullscreen video eligible for independent flip).
+- Keep testable logic in a crate that builds and tests on Linux.
+- A small, readable codebase with one enhancement, in contrast to the reference app.
+
+**Non-Goals:**
+
+- Remote Play, Sunshine or screen capture sources. UVC capture devices only.
+- Upscaling, denoising, color grading, LUTs, recording or export.
+- Changing settings from inside fullscreen (no overlay UI).
+- Rendering at a resolution other than the window size.
+- AMD or Intel frame generation backends.
+- Code signing the installer.
+- HDR10+ or Dolby Vision. Static HDR10 only.
+
+## Decisions
+
+### D1. Rust core, Tauri and React control window, separate native video window
+
+```
++------------------------- one process ----------------------------------+
+|  Tauri window (React)            native video window (Win32 HWND)       |
+|  settings, stats     --invoke-->  D3D11 flip-model swapchain            |
+|                      <--event---  pipeline thread                       |
++-------------------------------------------------------------------------+
+```
+
+The video window is a plain Win32 window that the Rust core owns. It is never covered by web content. In fullscreen it is a borderless window covering the monitor, so Windows can use independent flip.
+
+Alternatives considered:
+- C++ with Dear ImGui: least friction with the NVIDIA and Microsoft samples, but the developer prefers Rust.
+- C# with WinUI 3: a real native UI, at the cost of an extra interop layer and a heavier runtime.
+- React overlay on the video (a transparent WebView2 over a child swapchain HWND): breaks on Windows airspace issues, forces compositor blending (about one extra frame of latency), and depends on Tauri multi-webview, which is unstable.
+- egui overlay drawn into the swapchain: works in fullscreen, but no React.
+- Streaming video into the webview: no stable zero-copy path into WebView2. Copies would add latency and CPU load.
+
+### D2. Workspace layout
+
+```
+crates/core/   pure Rust, no Windows dependencies: cadence detection, multiplier
+               rules, frame scheduling, A/V delay, settings state machine
+crates/win/    Media Foundation capture, D3D11 rendering and shaders, WASAPI
+               audio, FRUC bindings
+src-tauri/     Tauri commands and events, thin glue between UI and pipeline
+ui/            React control window
+xtask/         developer tasks (gpu-check, fixture generation)
+```
+
+`core` builds and tests on Linux, so most logic is tested on the cheapest runner. Windows APIs come through `windows-rs`, Microsoft's official Rust crate. Existing camera crates (for example `nokhwa`) are not used because they hand back CPU buffers.
+
+### D3. Capture with the Media Foundation source reader on a D3D11 device manager
+
+`IMFSourceReader` is created with an `IMFDXGIDeviceManager` attribute, so decoded frames arrive as D3D11 textures (NV12 for SDR, P010 for HDR when the device offers it). The same reader opens a video file from a URL. That gives the one justified abstraction, a frame-source trait with two implementations (device and file), and the file implementation exercises the real capture code in tests.
+
+Capture modes come from the media types the device reports. The user never types a resolution or frame rate.
+
+### D4. Cadence detection recovers the real game frame rate
+
+Each incoming frame gets a cheap GPU difference metric against the previous frame (a downsampled luma difference computed in a compute shader, read back as a single value). The `core` crate classifies frames as new or repeated, estimates the content frame rate from the pattern over a sliding window, and drops repeats before frame generation. The user override (30, 40, 60) replaces the estimate when set. The metric is computed on the GPU, while classification and estimation are pure logic tested in `core`.
+
+Alternative considered: always assume half the signal rate. Fails on 60 fps games, 40 fps modes and menus.
+
+### D5. Frame generation with NVIDIA FRUC
+
+FRUC is loaded at runtime from `NvFRUC.dll` (the NVIDIA-recommended secure load), so the app still runs without it and reports frame generation as unavailable. Bindings cover the five exported functions (create, register resource, process, unregister resource, destroy), handwritten or generated with `bindgen` from `NvFRUC.h`. Input and output are shared D3D11 NV12 textures synchronized with `ID3D11Fence`.
+
+For multiplier `m`, each new source frame pair produces `m - 1` interpolated frames at timestamps `k/m` (k = 1..m-1). Frames are presented at even intervals of `1 / (game_fps * m)`. Interpolation needs the next source frame, so the added latency is at least one source frame interval plus processing time. The stats report this estimate.
+
+Offered multipliers: `m` is offered when `game_fps * m` is no more than the display refresh rate and the refresh rate is an integer multiple of `game_fps * m`. For example, at 30 fps on a 144 Hz display x2 (60) and x4 (120) are offered, but not x3 (90).
+
+Alternatives considered: RIFE on TensorRT (better quality, much heavier, a larger dependency, kept as a possible later backend). Writing a custom interpolator now (see D6).
+
+### D6. HDR with 8-bit FRUC and dithering (H1)
+
+```
+P010 (PQ, BT.2020) --+--> [FG off] -------------------------------+--> present
+                     +--> [FG on]  10->8 bit, PQ kept, dithered   |
+                                   --> FRUC NV12 --> generated ---+
+                                   source frames stay 10-bit -----+
+```
+
+When frame generation is on with an HDR source, a shader converts P010 to NV12 while keeping the PQ encoding and BT.2020 primaries, with ordered or blue-noise dithering. FRUC only moves pixels, so it does not need to know about the color encoding. Source frames are presented at full 10-bit precision, and only generated frames go through 8 bits.
+
+Presentation: on an HDR display (Windows HDR on), the swapchain is `R10G10B10A2` with `DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`. On an SDR display, a tone-mapping shader maps HDR to SDR. HDR static metadata from the console is probably not available through UVC, so defaults are used.
+
+HDR detection: from the capture media type when it reveals the transfer function. Otherwise the user sets a "Source is HDR" toggle.
+
+Alternatives considered:
+- H2, a custom 10-bit interpolator on the raw optical flow API: full precision, but most of FRUC's hole-filling quality would have to be rebuilt. This is the upgrade path if spike 2 shows visible banding.
+- H3, falling back to SDR when frame generation is on: does not meet the goal.
+
+### D7. Audio passthrough over WASAPI with a matching delay
+
+The source reader's audio stream is played on the default output device through WASAPI shared mode. The `core` crate computes the target delay from the current video pipeline delay (cadence buffering, frame generation lookahead, presentation queue), and the audio path holds samples to match it. The delay is recomputed when settings change.
+
+### D8. Control panel contract
+
+The UI holds no pipeline logic. React calls Tauri commands (`list_devices`, `set_source`, `set_capture_mode`, `set_game_fps`, `set_hdr_source`, `set_frame_gen`, `set_fullscreen`) and listens for events (`state`, `stats`, `error`). The `core` crate decides which choices are valid (for example the offered multipliers), and the UI only renders what it receives. Settings are saved in the Tauri app data directory and restored on start.
+
+### D9. Testing
+
+```
+every push to dev (hosted, free)          before a release (developer PC)
++----------------------------------+      +----------------------------------+
+| ubuntu:  core unit + coverage    |      | cargo xtask gpu-check            |
+|          React Vitest            |      |  FRUC x2/x3 frame count, timing  |
+| windows: build, clippy,          |      |  HDR + dither banding metric     |
+|          WARP shader tests,      |      |  ms per frame at 1080p and 4K    |
+|          pipeline e2e (fixtures) |      |  real PS5 clips (never in git)   |
++----------------------------------+      +----------------------------------+
+```
+
+- Unit tests: `cargo-llvm-cov` on `core` with a gate of 75% line coverage. Coverage on `win` is reported without a gate (FFI and COM glue cannot be meaningfully covered on hosted CI). Vitest covers React components and the command and event client.
+- Pipeline end-to-end tests run on `windows-latest` with D3D11 on WARP (the software rasterizer): file source, cadence, presentation scheduling with frame generation off, HDR conversion shaders, and read-back of frame counts, timestamps and pixel checks.
+- Fixtures are generated in CI with ffmpeg from a test pattern with a known moving object: 1080p60 with 30 fps content repeated, true 1080p60, 40 fps content, and 4K60 HDR10 P010. No binary fixtures or game footage in git.
+- UI end-to-end tests (`tauri-driver`) are left out. The UI is small, and component tests plus command tests cover it.
+- GPU checks run locally with `cargo xtask gpu-check`, not on a self-hosted runner, because a self-hosted runner on a public repository would run fork PR code on the developer's PC. The result is recorded in the release PR through a template checkbox.
+
+### D10. Branching and CI triggers
+
+```
+commit --push--> dev (trunk, unprotected) --> CI on push
+                  |
+                  +-- release PR dev -> main (merge commit, never squash)
+                          |
+                          v
+                       main (default branch, ruleset: PR only, required checks)
+                          |
+                          +--> release workflow
+```
+
+- Commits go straight to `dev`. CI runs on `push` to `dev` and on `pull_request` (for outside contributors).
+- An optional local `pre-push` hook runs `cargo fmt --check`, `clippy` and `core` tests.
+- `dev` merges into `main` with a merge commit, so the branches never diverge.
+- Dependabot sets `target-branch: dev`. The PR template reminds contributors to target `dev`.
+- Workflow speed: `Swatinem/rust-cache`, path filters (skip Windows jobs for UI-only changes) and `concurrency` with `cancel-in-progress`.
+
+### D11. Automated release on merge to main (option A)
+
+```
+push to main
+  --> git-cliff --bumped-version (conventional commits since last tag)
+  --> no feat/fix since last tag? stop, no release
+  --> write version into Cargo.toml / tauri.conf.json / package.json (workspace only)
+  --> tauri build on windows-latest
+  --> tag vX.Y.Z, GitHub Release: git-cliff changelog, installer, SHA-256 checksums
+```
+
+The version lives only in git tags. Repository files keep `0.0.0-dev`, so CI never commits back and `main` never diverges from `dev`. Before 1.0, `feat` and breaking changes bump the minor version, and `fix` bumps the patch version. A CI job on push to `dev` flags non-conventional commit messages, since nobody reviews commits.
+
+Alternatives considered: CI commits the bump to `main` and back-merges into `dev` (more machinery, with conflict risk). `release-please` and `semantic-release` (built around their own release PR on the default branch, which would add a second PR).
+
+## Risks / Trade-offs
+
+- [Media Foundation capture into D3D11 textures from Rust has few examples] → Spike 1 first, before any UI work.
+- [The 4K S may not offer P010 to Media Foundation in HDR mode] → Spike 1 checks the reported media types. If it doesn't, HDR capture needs another format path, and the HDR scope is revisited before building it.
+- [FRUC at 4K x2 may not keep up on the 4070 Super] → Spike 2 measures time per frame. If too slow, multipliers are limited per resolution.
+- [8-bit generated frames may show banding or shimmer next to 10-bit source frames in HDR] → Dithering, and a banding metric in `gpu-check`. H2 is the upgrade path.
+- [Added latency from frame generation (at least one source frame, about 33 ms at 30 fps)] → Shown in stats. The frame generation off path stays low latency.
+- [Cadence misdetection in menus, static scenes or variable frame rate games] → Manual override, and the repeated-frame metric visible in stats.
+- [`NvFRUC.dll` redistribution may not be allowed] → License check in spike 2. If not allowed, the app loads the DLL from a user-chosen path and documents how to obtain it.
+- [Unsigned installer triggers SmartScreen warnings] → Accepted for V1. SHA-256 checksums with every release.
+- [Commits go to `dev` without review, so `dev` can break] → CI on push, fix forward, and the optional pre-push hook.
+- [Development happens on macOS] → `core` and the UI develop and test on macOS. Windows-specific work needs the Windows PC.
+
+## Migration Plan
+
+Not applicable. This is the first release.
+
+## Open Questions
+
+- Default dithering pattern (ordered or blue noise): decided from the spike 2 banding results.
+- Exact FRUC ms/frame budget at each resolution: measured in spike 2, used to tune which multipliers are offered at 4K.
