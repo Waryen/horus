@@ -2,10 +2,10 @@
 
 ## 1. Repository and workspace setup
 
-- [ ] 1.1 Create the Cargo workspace (`crates/core`, `crates/win`, `src-tauri`, `xtask`) and the `ui/` React app with version `0.0.0-dev` everywhere; verify `cargo build -p core` passes on macOS and `cargo build --workspace` passes on Windows
-- [ ] 1.2 Create the `dev` branch as trunk and keep `main` as default; add a `main` ruleset (PRs only, required checks) and verify a direct push to `main` is rejected
-- [ ] 1.3 Add the CI workflow on `push` to `dev` and `pull_request`: ubuntu job (`fmt`, `clippy`, `cargo test -p core`, Vitest) and windows job (build, `clippy`), with `rust-cache`, path filters and `cancel-in-progress`; verify both jobs pass on a push to `dev`
-- [ ] 1.4 Add the conventional commit check on push to `dev`; verify a commit named `wip` is flagged and `feat: x` passes
+- [x] 1.1 Create the Cargo workspace (`crates/core`, `crates/win`, `src-tauri`, `xtask`) and the `ui/` React app with version `0.0.0-dev` everywhere; verify `cargo build -p core` passes on macOS and `cargo build --workspace` passes on Windows
+- [x] 1.2 Create the `dev` branch as trunk and keep `main` as default; add a `main` ruleset (PRs only, required checks) and verify a direct push to `main` is rejected
+- [x] 1.3 Add the CI workflow on `push` to `dev` and `pull_request`: ubuntu job (`fmt`, `clippy`, `cargo test -p core`, Vitest) and windows job (build, `clippy`), with `rust-cache`, path filters and `cancel-in-progress`; verify both jobs pass on a push to `dev`
+- [x] 1.4 Add the conventional commit check on push to `dev`; verify a commit named `wip` is flagged and `feat: x` passes
 - [x] 1.5 Add the optional `pre-push` hook script, Dependabot with `target-branch: dev`, and a PR template with the target-`dev` note and the `gpu-check` checkbox; document hook setup in README and verify the hook blocks a push with a failing `core` test
 
 ## 2. Spike 1: Media Foundation capture into D3D11 from Rust
