@@ -123,9 +123,10 @@ impl Drop for Pipeline {
 /// What the control window shows for a source error.
 fn lost(e: &windows::core::Error) -> String {
     let code = e.code();
-    if code == MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED || code == MF_E_HW_MFT_FAILED_START_STREAMING
-    {
+    if code == MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED {
         "The capture device was disconnected.".into()
+    } else if code == MF_E_HW_MFT_FAILED_START_STREAMING {
+        "The capture device stopped sending frames. Check the console and the HDMI cable.".into()
     } else {
         format!("Capture failed: {}", e.message())
     }

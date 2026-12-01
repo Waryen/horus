@@ -2,7 +2,9 @@
 //! delivers frames as D3D11 textures, from a device or from a file.
 
 use std::path::Path;
-use std::sync::{Mutex, Once};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Once};
+use std::time::Duration;
 
 use horus_core::state::{Device, Mode};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
@@ -252,11 +254,74 @@ impl Drop for Watch {
     }
 }
 
+/// Calls `on_stall` once if [`Watchdog::feed`] is not called for `timeout`. Stops when dropped.
+pub struct Watchdog {
+    shared: Arc<(Mutex<bool>, Condvar)>,
+    fired: Arc<AtomicBool>,
+}
+
+impl Watchdog {
+    pub fn new(timeout: Duration, on_stall: impl FnOnce() + Send + 'static) -> Self {
+        // `true` in the mutex: fed since the last check, or (on drop) stop.
+        let shared = Arc::new((Mutex::new(false), Condvar::new()));
+        let fired = Arc::new(AtomicBool::new(false));
+        let (s, f) = (shared.clone(), fired.clone());
+        std::thread::spawn(move || {
+            let (fed, wake) = &*s;
+            let mut fed = fed.lock().unwrap();
+            loop {
+                let (guard, waited) = wake.wait_timeout(fed, timeout).unwrap();
+                fed = guard;
+                if Arc::strong_count(&s) == 1 {
+                    return;
+                }
+                if waited.timed_out() && !*fed {
+                    f.store(true, Ordering::SeqCst);
+                    drop(fed);
+                    on_stall();
+                    return;
+                }
+                *fed = false;
+            }
+        });
+        Self { shared, fired }
+    }
+
+    pub fn feed(&self) {
+        *self.shared.0.lock().unwrap() = true;
+    }
+
+    pub fn fired(&self) -> bool {
+        self.fired.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for Watchdog {
+    fn drop(&mut self) {
+        self.shared.1.notify_one();
+    }
+}
+
+/// A device that sends nothing for this long counts as lost (the console turned off, the
+/// cable pulled on the HDMI side). Long enough for a device to start streaming.
+const STALL: Duration = Duration::from_secs(3);
+
+/// A media source handed to the watchdog thread: Media Foundation sources are free-threaded.
+struct Shutdown(IMFMediaSource);
+unsafe impl Send for Shutdown {}
+
+impl Shutdown {
+    fn run(self) {
+        let _ = unsafe { self.0.Shutdown() };
+    }
+}
+
 /// The source reader on a D3D11 device: frames arrive as textures on that device.
 pub struct Reader {
     reader: IMFSourceReader,
     source: Option<IMFMediaSource>,
     format: Format,
+    watchdog: Option<Watchdog>,
 }
 
 impl Reader {
@@ -291,7 +356,11 @@ impl Reader {
                 return Err(MF_E_INVALIDMEDIATYPE.into());
             };
             reader.SetCurrentMediaType(VIDEO, None, &native)?;
-            Self::finish(reader, Some(source), is_p010(&native))
+            let mut this = Self::finish(reader, Some(source.clone()), is_p010(&native))?;
+            // A blocked read only returns once the source shuts down.
+            let shutdown = Shutdown(source);
+            this.watchdog = Some(Watchdog::new(STALL, move || shutdown.run()));
+            Ok(this)
         }
     }
 
@@ -332,6 +401,7 @@ impl Reader {
             Ok(Self {
                 reader,
                 source,
+                watchdog: None,
                 format: Format {
                     width: mode.width,
                     height: mode.height,
@@ -354,14 +424,21 @@ impl FrameSource for Reader {
         unsafe {
             loop {
                 let (mut flags, mut time, mut sample) = (0, 0, None);
-                self.reader.ReadSample(
+                let read = self.reader.ReadSample(
                     VIDEO,
                     0,
                     None,
                     Some(&mut flags),
                     Some(&mut time),
                     Some(&mut sample),
-                )?;
+                );
+                if self.watchdog.as_ref().is_some_and(Watchdog::fired) {
+                    return Err(MF_E_HW_MFT_FAILED_START_STREAMING.into());
+                }
+                read?;
+                if let Some(watchdog) = &self.watchdog {
+                    watchdog.feed();
+                }
                 if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
                     return Err(MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED.into());
                 }
@@ -478,6 +555,23 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 4, "the start and each notification: {seen:?}");
         assert!(seen[0].is_empty() && seen[3].is_empty());
+    }
+
+    #[test]
+    fn watchdog_fires_once_when_frames_stop() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dog = Watchdog::new(Duration::from_millis(100), move || tx.send(()).unwrap());
+        for _ in 0..10 {
+            std::thread::sleep(Duration::from_millis(30));
+            dog.feed();
+        }
+        assert!(!dog.fired(), "fed every 30 ms");
+        rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(dog.fired());
+        drop(Watchdog::new(Duration::from_millis(50), || {
+            panic!("stopped watchdogs never fire")
+        }));
+        std::thread::sleep(Duration::from_millis(150));
     }
 
     #[test]
