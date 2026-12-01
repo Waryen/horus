@@ -27,6 +27,21 @@ Test clips for the pipeline are generated, never committed (needs `ffmpeg` on `P
 cargo xtask fixtures
 ```
 
+## Test on Windows
+
+Every push to `dev` uploads a test kit from CI: the app installer, `xtask.exe` and the
+`fixtures/` it reads from next to itself. `NvFRUC.dll` is never in it; add it by hand.
+The Windows PC needs no developer tools. Download the kit of the latest run on `dev`:
+
+```
+gh run download $(gh run list -b dev -w ci -L 1 --json databaseId -q '.[0].databaseId') -n horus-test-kit -D kit
+```
+
+On the PC, run the installer, and run `xtask.exe <command>` from the kit folder; each command
+writes its report next to `xtask.exe`. The app writes `horus.log` in its app data directory,
+`%APPDATA%\com.waryen.horus\`, next to `settings.json`. Send back the report or log for any
+failure.
+
 ## Contribute
 
 `dev` is the trunk: target it with pull requests. Commit messages follow

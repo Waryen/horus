@@ -1,6 +1,6 @@
 //! Developer tasks: `cargo xtask <command>`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
@@ -21,9 +21,21 @@ fn main() -> ExitCode {
     }
 }
 
-/// Writes the test clips into `fixtures/` (git-ignored) with the `ffmpeg` on `PATH`.
+/// The test clips: `fixtures/` next to the executable in the test kit, else the repository's
+/// (git-ignored) `fixtures/`.
+fn fixtures_dir() -> PathBuf {
+    let kit = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("fixtures")));
+    match kit {
+        Some(dir) if dir.is_dir() => dir,
+        _ => Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures"),
+    }
+}
+
+/// Writes the test clips into [`fixtures_dir`] with the `ffmpeg` on `PATH`.
 fn fixtures() -> Result<(), String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures");
+    let dir = fixtures_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
     // Near-lossless, but not `-qp 0`: Media Foundation cannot decode lossless H.264.

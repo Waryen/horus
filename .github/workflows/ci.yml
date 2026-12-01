@@ -37,8 +37,9 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # An unknown base (new branch, force push) builds everything.
-          if files=$(git diff --name-only "$BASE" HEAD) && ! grep -qvE '^(ui/|openspec/)|\.md$' <<<"$files"; then
+          # An unknown base (new branch, force push) builds everything. UI changes still build,
+          # so the test kit stays current.
+          if files=$(git diff --name-only "$BASE" HEAD) && ! grep -qvE '^openspec/|\.md$' <<<"$files"; then
             echo windows=false >>"$GITHUB_OUTPUT"
           else
             echo windows=true >>"$GITHUB_OUTPUT"
@@ -81,3 +82,38 @@ jobs:
         run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --no-progress -y }
       - run: cargo xtask fixtures
       - run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # Test kit for the Windows PC: installer, release xtask.exe and fixtures next to it.
+      # Files are listed one by one, so NvFRUC.dll never gets in.
+      - if: github.event_name == 'push'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - if: github.event_name == 'push'
+        run: npm ci
+        working-directory: ui
+      - if: github.event_name == 'push'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+      - if: github.event_name == 'push'
+        run: cargo tauri build
+      - if: github.event_name == 'push'
+        run: cargo build --release -p xtask
+      - if: github.event_name == 'push'
+        name: Assemble test kit
+        run: |
+          New-Item -ItemType Directory kit/fixtures | Out-Null
+          Copy-Item target/release/bundle/nsis/*-setup.exe kit/
+          Copy-Item target/release/xtask.exe kit/
+          Copy-Item fixtures/*.mp4 kit/fixtures/
+          Get-ChildItem -Recurse kit | Select-Object -ExpandProperty FullName
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@v7
+        with:
+          name: horus-test-kit
+          path: kit/
+          if-no-files-found: error
+          retention-days: 14
