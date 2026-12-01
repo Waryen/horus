@@ -161,6 +161,8 @@ struct Screen<'a> {
     /// How long a presented frame takes to reach the screen: one refresh.
     queue: Duration,
     presented: u32,
+    /// When the real (not generated) frame was presented.
+    real: Option<Instant>,
 }
 
 impl Screen<'_> {
@@ -172,7 +174,11 @@ impl Screen<'_> {
         report: &mut dyn FnMut(Report),
     ) -> Result<()> {
         self.window.present(self.renderer, frame)?;
-        let at = Instant::now() + self.queue;
+        let now = Instant::now();
+        if !generated {
+            self.real = Some(now);
+        }
+        let at = now + self.queue;
         report(Report::Presented {
             generated,
             time,
@@ -229,7 +235,7 @@ fn run(
     let mut refresh = window.refresh_hz();
     report(Report::Refresh(refresh));
     report(Report::VideoSize(w, h));
-    let mut delay_sent = None;
+    let (mut delay_sent, mut shown_lag) = (None, None);
 
     let mut n = 0usize;
     let mut second = (Instant::now(), 0u32, 0u32);
@@ -273,26 +279,15 @@ fn run(
         }
 
         let queue = Duration::from_secs_f64(1.0 / refresh.max(1.0));
-        // Audio waits as long as the video: recomputed whenever a setting changes it.
-        let delay = match &frame_gen {
-            Some((m, fps, _)) => video_delay(*fps, *m, processing, queue),
-            None => queue,
-        };
-        if let Some(player) = &player
-            && delay_sent.is_none_or(|d: Duration| d.abs_diff(delay) > Duration::from_millis(1))
-        {
-            player.delay(delay);
-            delay_sent = Some(delay);
-        }
-
         let Some(frame) = source.next()? else {
             report(Report::Lost("The source ended.".into()));
             return Ok(());
         };
+        let arrived = Instant::now();
         if let Some(player) = &player {
-            if n == 0 {
-                player.clock(Instant::now(), frame.time);
-            }
+            // Audio follows the video's own clock, so a slow or dropped frame cannot drift
+            // them apart.
+            player.clock(arrived, frame.time);
             for packet in source.audio() {
                 player.play(packet);
             }
@@ -317,6 +312,7 @@ fn run(
             renderer: &renderer,
             queue,
             presented: 0,
+            real: None,
         };
         match &mut frame_gen {
             // A repeat carries no motion: it is dropped, and the generated frames take its place.
@@ -360,6 +356,22 @@ fn run(
             _ => screen.show(now, false, time, report)?,
         }
         second.2 += screen.presented;
+
+        // The video delay as it happens: from arrival to the real frame's present, smoothed,
+        // plus the refresh it waits for. Audio is held to match whenever it changes, which
+        // covers every setting that moves it (frame generation, multiplier, game rate).
+        if let Some(shown) = screen.real {
+            let lag = shown - arrived;
+            let smooth = shown_lag.map_or(lag, |s: Duration| s.mul_f64(0.9) + lag.mul_f64(0.1));
+            shown_lag = Some(smooth);
+            let delay = smooth + queue;
+            if let Some(player) = &player
+                && delay_sent.is_none_or(|d: Duration| d.abs_diff(delay) > Duration::from_millis(2))
+            {
+                player.delay(delay);
+                delay_sent = Some(delay);
+            }
+        }
 
         let elapsed = second.0.elapsed();
         if elapsed >= Duration::from_secs(1) {

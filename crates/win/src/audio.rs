@@ -6,6 +6,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use horus_core::av::audio_delay;
+
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree};
 use windows::core::Result;
@@ -125,7 +127,7 @@ enum Message {
 }
 
 /// Plays packets on its own thread, each when the video showing the same media time is on
-/// screen: `wall + (time - media) + delay`.
+/// screen: the media time's arrival (`wall + time - media`) plus the video delay.
 pub struct Player {
     messages: Sender<Option<Message>>,
     thread: Option<JoinHandle<()>>,
@@ -200,15 +202,22 @@ fn run(output: &mut dyn Output, inbox: &Receiver<Option<Message>>) {
         }
         if let Some((wall, media)) = clock {
             let Ok(queued) = output.queued() else { return };
-            // When a sample written now is heard.
-            let heard = Instant::now() + queued;
+            // The output adds its own latency: hold only the rest of the video delay.
+            let hold = audio_delay(delay, queued);
+            let now = Instant::now();
             while let Some(packet) = queue.front_mut() {
-                let offset = Duration::from_nanos((packet.time - media).max(0) as u64 * 100);
-                let due = wall + offset + delay;
-                if due > heard {
+                // Before the clock's frame (negative offset) or after it.
+                let offset = Duration::from_nanos(packet.time.abs_diff(media) * 100);
+                let arrived = if packet.time >= media {
+                    wall + offset
+                } else {
+                    wall.checked_sub(offset).unwrap_or(wall)
+                };
+                let due = arrived + hold;
+                if due > now {
                     break;
                 }
-                if heard - due > LATE {
+                if now - due > LATE {
                     queue.pop_front();
                     continue;
                 }
