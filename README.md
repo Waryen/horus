@@ -10,7 +10,7 @@ so the installer does not include it:
 
 1. Download the [Optical Flow SDK](https://developer.nvidia.com/optical-flow-sdk) (4.0 or newer)
    with an NVIDIA Developer account.
-2. Find the 64-bit `NvFRUC.dll` in the extracted SDK and copy it next to `Horus.exe`
+2. Find the 64-bit `NvFRUC.dll` in the extracted SDK and copy it next to `horus.exe`
    (by default `%LOCALAPPDATA%\Horus\`).
 3. Restart Horus.
 

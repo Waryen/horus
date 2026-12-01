@@ -64,7 +64,7 @@ impl Library {
         let module = unsafe { LoadLibraryExW(w!("NvFRUC.dll"), None, flags) }.map_err(|_| {
             format!(
                 "{LIBRARY} was not found. Copy it from the NVIDIA Optical Flow SDK next to \
-                 Horus.exe (see the README)."
+                 horus.exe (see the README)."
             )
         })?;
         let mut functions = [0; 5];

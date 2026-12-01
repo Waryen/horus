@@ -74,9 +74,9 @@ All code is written on macOS. A task without a tag is complete when it passes on
 
 ## 9. Audio
 
-- [ ] 9.1 Play the device audio stream on the default output device through WASAPI shared mode; verify in CI that sample conversion is correct and that having no output device is reported without stopping video
-- [ ] 9.2 Apply the `core` A/V delay and recompute it on settings changes, adding a synced flash and beep fixture; verify in CI from the presentation and audio timestamps that the offset stays within 20 ms with frame generation off and at x2
-- [ ] 9.3 Handle devices without audio; verify in CI that a video-only fixture plays and the `state` event reports no audio available
+- [x] 9.1 Play the device audio stream on the default output device through WASAPI shared mode; verify in CI that sample conversion is correct and that having no output device is reported without stopping video
+- [x] 9.2 Apply the `core` A/V delay and recompute it on settings changes, adding a synced flash and beep fixture; verify in CI from the presentation and audio timestamps that the offset stays within 20 ms with frame generation off and at x2
+- [x] 9.3 Handle devices without audio; verify in CI that a video-only fixture plays and the `state` event reports no audio available
 - [ ] 9.4 **[Windows]** After 10.4, install the app from the test kit and check with the 4K S and a PS5, frame generation off: device and mode lists, unplug and replug (idle and while streaming), playback and scaling, fullscreen button, F11 and Escape, closing each window, audio in sync, and settings after a restart; verify each item passes, sending back the log for any that fails
 
 ## 10. Control panel (Tauri and React)
@@ -90,7 +90,7 @@ All code is written on macOS. A task without a tag is complete when it passes on
 
 - [x] 11.1 Add `cliff.toml` with pre-1.0 bump rules (feat and breaking bump minor, fix bumps patch); verify `git-cliff --bumped-version` on sample commits returns the expected versions
 - [ ] 11.2 Add the release workflow on push to `main`: compute version, stop when nothing to release, write the version into the workspace files, `tauri build`, tag, and create the GitHub Release with changelog, installer and SHA-256 checksums; verify with the first `dev` to `main` merge, made after 12.2, that `v0.1.0` and its release appear and the repository files still say `0.0.0-dev`
-- [ ] 11.3 Document how to provide `NvFRUC.dll`, which the installer does not bundle (3.5); verify the installer contains no `NvFRUC.dll` and a test covers the missing-library message
+- [x] 11.3 Document how to provide `NvFRUC.dll`, which the installer does not bundle (3.5); verify the installer contains no `NvFRUC.dll` and a test covers the missing-library message
 
 ## 12. Integration check
 
