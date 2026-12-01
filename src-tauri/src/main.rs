@@ -28,6 +28,9 @@ fn main() {
             }));
             log::info!("Horus {} started", env!("CARGO_PKG_VERSION"));
             app.manage(control::App::load(dir.join("settings.json")));
+            if let Err(e) = app.state::<control::App>().watch_devices(app.handle()) {
+                log::error!("{e}");
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -41,6 +44,12 @@ fn main() {
             start,
             stop
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to start Horus");
+        .build(tauri::generate_context!())
+        .expect("failed to start Horus")
+        .run(|handle, event| {
+            // The control window closed: stop capture, which closes the video window.
+            if let tauri::RunEvent::Exit = event {
+                handle.state::<control::App>().shutdown();
+            }
+        });
 }

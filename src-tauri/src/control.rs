@@ -8,9 +8,12 @@ use std::sync::Mutex;
 
 use horus_core::cadence::GameFps;
 use horus_core::multiplier::Multiplier;
-use horus_core::state::{Device, Event, Mode, Rejected, Settings, State, Stats};
+use horus_core::state::{Device, Event, Mode, Rejected, Settings, State, Stats, Window};
+use horus_core::window;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
+use win::capture::Watch;
+use win::pipeline::{Control, Pipeline, Report, Source};
 
 /// Everything the control window renders.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -68,6 +71,7 @@ fn message(rejected: Rejected) -> &'static str {
 }
 
 /// Applies one event and returns what the window should now show.
+#[cfg(test)]
 fn apply(state: &mut State, event: Event) -> Result<Snapshot, String> {
     state.apply(event).map_err(message)?;
     Ok(snapshot(state))
@@ -94,6 +98,11 @@ fn save(path: &Path, settings: &Settings) -> io::Result<()> {
 pub struct App {
     state: Mutex<State>,
     settings_file: PathBuf,
+    /// The running pipeline, its source and the fullscreen state last sent to it.
+    pipeline: Mutex<Option<(Source, Pipeline, bool)>>,
+    watch: Mutex<Option<Watch>>,
+    /// Plays this clip instead of the selected device: for tests.
+    file: Option<PathBuf>,
 }
 
 impl App {
@@ -101,16 +110,53 @@ impl App {
         Self {
             state: Mutex::new(State::new(load(&settings_file))),
             settings_file,
+            pipeline: Mutex::new(None),
+            watch: Mutex::new(None),
+            file: None,
         }
+    }
+
+    /// Lists capture devices now and on every plug or unplug.
+    pub fn watch_devices<R: Runtime>(&self, handle: &AppHandle<R>) -> Result<(), String> {
+        let handle = handle.clone();
+        let watch = Watch::start(move |devices| {
+            let app = handle.state::<App>();
+            if let Err(e) = dispatch(&handle, &app, Event::Devices(devices)) {
+                log::error!("device list: {e}");
+            }
+        })
+        .map_err(|e| format!("Could not list capture devices: {e}"))?;
+        *self.watch.lock().unwrap() = Some(watch);
+        Ok(())
+    }
+
+    /// The control window closed: stop capture before the app exits.
+    pub fn shutdown(&self) {
+        self.state.lock().unwrap().close(Window::Control);
+        let pipeline = self.pipeline.lock().unwrap().take();
+        drop(pipeline);
     }
 }
 
-/// Applies one event and tells the window. The pipeline reports through this too.
+/// Applies one event and tells the window, then starts, stops or updates the pipeline to
+/// match.
 fn dispatch<R: Runtime>(handle: &AppHandle<R>, app: &App, event: Event) -> Result<(), String> {
+    change(handle, app, |state| state.apply(event).map_err(message))?;
+    reconcile(handle, app, true);
+    Ok(())
+}
+
+/// Applies `f` to the state and emits what changed. Saves the settings when they change.
+fn change<R: Runtime>(
+    handle: &AppHandle<R>,
+    app: &App,
+    f: impl FnOnce(&mut State) -> Result<(), &'static str>,
+) -> Result<(), String> {
     // Held while emitting, so events arrive in the order the changes happened.
     let mut state = app.state.lock().unwrap();
     let before = snapshot(&state);
-    let now = apply(&mut state, event)?;
+    f(&mut state)?;
+    let now = snapshot(&state);
     let emitted = (|| {
         handle.emit("state", &now)?;
         if now.errors != before.errors {
@@ -126,6 +172,88 @@ fn dispatch<R: Runtime>(handle: &AppHandle<R>, app: &App, event: Event) -> Resul
         save(&app.settings_file, &now.settings)
             .map_err(|e| format!("Could not save the settings: {e}"))?;
     }
+    Ok(())
+}
+
+/// Makes the pipeline match the state: stopped when not streaming, restarted on a new source,
+/// told about fullscreen. A pipeline's own reports pass `start: false`: they may stop it, but
+/// a new one is only started from a command, after the old one has let go of the device.
+fn reconcile<R: Runtime>(handle: &AppHandle<R>, app: &App, start: bool) {
+    let (wanted, fullscreen) = {
+        let state = app.state.lock().unwrap();
+        let source = state.settings().device.clone().zip(state.settings().mode);
+        let wanted = source
+            .filter(|_| state.streaming())
+            .map(|(link, mode)| match &app.file {
+                Some(file) => Source::File(file.clone()),
+                None => Source::Device { link, mode },
+            });
+        (wanted, state.fullscreen())
+    };
+    // Never wait for a pipeline while holding a lock its reports need.
+    let old = {
+        let mut pipeline = app.pipeline.lock().unwrap();
+        match &mut *pipeline {
+            Some((source, running, sent)) if Some(&*source) == wanted.as_ref() => {
+                if *sent != fullscreen {
+                    running.send(Control::Fullscreen(fullscreen));
+                    *sent = fullscreen;
+                }
+                return;
+            }
+            _ => pipeline.take(),
+        }
+    };
+    drop(old);
+    let Some(source) = wanted.filter(|_| start) else {
+        return;
+    };
+    let mut pipeline = app.pipeline.lock().unwrap();
+    if pipeline.is_none() {
+        let reports = handle.clone();
+        let running = Pipeline::start(source.clone(), move |r| report(&reports, r));
+        if fullscreen {
+            running.send(Control::Fullscreen(true));
+        }
+        *pipeline = Some((source, running, fullscreen));
+    }
+}
+
+/// What the pipeline thread tells the app.
+fn report<R: Runtime>(handle: &AppHandle<R>, report: Report) {
+    let app = handle.state::<App>();
+    let result = match report {
+        Report::VideoSize(w, h) => change(handle, &app, |s| ok(s.apply(Event::VideoSize(w, h)))),
+        Report::Refresh(hz) => change(handle, &app, |s| ok(s.apply(Event::Refresh(hz)))),
+        Report::Detected(fps) => change(handle, &app, |s| ok(s.apply(Event::Detected(fps)))),
+        Report::Stats(stats) => {
+            let streaming = app.state.lock().unwrap().streaming();
+            match streaming {
+                true => handle.emit("stats", Some(stats)).map_err(|e| e.to_string()),
+                false => Ok(()),
+            }
+        }
+        Report::Key(key) => {
+            let fullscreen = app.state.lock().unwrap().fullscreen();
+            match window::key(key, fullscreen) {
+                Some(on) => change(handle, &app, |s| ok(s.apply(Event::SetFullscreen(on)))),
+                None => Ok(()),
+            }
+        }
+        Report::Closed => change(handle, &app, |s| {
+            s.close(Window::Video);
+            Ok(())
+        }),
+        Report::Lost(reason) => change(handle, &app, |s| ok(s.apply(Event::CaptureLost(reason)))),
+    };
+    if let Err(e) = result {
+        log::error!("pipeline report: {e}");
+    }
+    reconcile(handle, &app, false);
+}
+
+/// Pipeline reports are facts, not requests: one the state ignores is not an error.
+fn ok(_: Result<(), Rejected>) -> Result<(), &'static str> {
     Ok(())
 }
 
@@ -257,6 +385,61 @@ mod tests {
 
         fs::write(&file, "not json").unwrap();
         assert_eq!(load(&file), Settings::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn commands_drive_a_file_source_and_events_come_back() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+        use tauri::Listener;
+
+        let dir = std::env::temp_dir().join(format!("horus-pipeline-{}", std::process::id()));
+        let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/30in60_1080p.mp4");
+        let mock = tauri::test::mock_app();
+        mock.manage(App {
+            file: Some(clip),
+            ..App::load(dir.join("settings.json"))
+        });
+        let handle = mock.handle().clone();
+        let (tx, rx) = channel();
+        for name in ["state", "stats"] {
+            let tx = tx.clone();
+            handle.listen(name, move |e| {
+                let payload: serde_json::Value = serde_json::from_str(e.payload()).unwrap();
+                let _ = tx.send((name, payload));
+            });
+        }
+        // Wait for the first event of `name` that `matches`.
+        let wait = |name: &str, matches: &dyn Fn(&serde_json::Value) -> bool| loop {
+            let (got, payload) = rx.recv_timeout(Duration::from_secs(30)).expect(name);
+            if got == name && matches(&payload) {
+                return payload;
+            }
+        };
+
+        let card = Device {
+            id: "4ks".into(),
+            name: "Game Capture 4K S".into(),
+            modes: vec![HD],
+        };
+        dispatch(&handle, &handle.state::<App>(), Event::Devices(vec![card])).unwrap();
+        commands::set_source(handle.clone(), handle.state(), "4ks".into()).unwrap();
+        commands::set_capture_mode(handle.clone(), handle.state(), HD).unwrap();
+        wait("state", &|s| s["streaming"] == true);
+        let stats = wait("stats", &|s| s["gameFps"] == 30);
+        assert!(stats["captureFps"].as_f64().unwrap() > 0.0, "{stats}");
+        let state = wait("state", &|s| s["gameFps"] == 30);
+        assert_eq!(state["outputSize"], serde_json::json!([1280, 720]));
+
+        commands::stop(handle.clone(), handle.state()).unwrap();
+        wait("stats", &|s| s.is_null());
+        assert!(handle.state::<App>().pipeline.lock().unwrap().is_none());
+        // Start reopens it with the saved source.
+        commands::start(handle.clone(), handle.state()).unwrap();
+        assert!(handle.state::<App>().pipeline.lock().unwrap().is_some());
+        handle.state::<App>().shutdown();
+        assert!(handle.state::<App>().pipeline.lock().unwrap().is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

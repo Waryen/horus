@@ -238,6 +238,11 @@ impl Watch {
     }
 }
 
+// SAFETY: the notification handle is only passed back to `CM_Unregister_Notification`, which
+// may be called from any thread; `inner` is `Send + Sync`.
+unsafe impl Send for Watch {}
+unsafe impl Sync for Watch {}
+
 impl Drop for Watch {
     fn drop(&mut self) {
         // Waits for a running callback, so `inner` outlives it.
