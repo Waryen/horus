@@ -387,6 +387,15 @@ mod tests {
                 .iter()
                 .any(|r| matches!(r, Report::FrameGenFailed(_)))
         );
+        // Stats carry the added latency: at least a game frame minus an output interval.
+        let latency = reports.iter().find_map(|r| match r {
+            Report::Stats(s) => Some(s.latency_ms),
+            _ => None,
+        });
+        assert!(
+            latency.is_some_and(|ms| ms >= 1000.0 / 30.0 - 1000.0 / 60.0),
+            "{latency:?}"
+        );
     }
 
     #[test]
