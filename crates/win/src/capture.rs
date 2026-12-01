@@ -336,14 +336,20 @@ impl Shutdown {
     }
 }
 
+/// The selected audio stream: its index, where the next packet starts, and its conversion.
+struct AudioStream {
+    index: u32,
+    next: i64,
+    converter: Converter,
+}
+
 /// The source reader on a D3D11 device: frames arrive as textures on that device.
 pub struct Reader {
     reader: IMFSourceReader,
     source: Option<IMFMediaSource>,
     format: Format,
     watchdog: Option<Watchdog>,
-    /// The audio stream's index and its converter, once enabled.
-    audio: Option<(u32, Converter)>,
+    audio: Option<AudioStream>,
     packets: Vec<Packet>,
 }
 
@@ -483,7 +489,11 @@ impl FrameSource for Reader {
             };
             match set() {
                 Ok(from) => {
-                    self.audio = Some((index, Converter::new(from, (rate, channels))));
+                    self.audio = Some(AudioStream {
+                        index,
+                        next: i64::MIN,
+                        converter: Converter::new(from, (rate, channels)),
+                    });
                     true
                 }
                 Err(_) => false,
@@ -496,42 +506,43 @@ impl FrameSource for Reader {
     }
 
     fn next(&mut self) -> Result<Option<Frame>> {
+        let Some(frame) = self.read_video()? else {
+            return Ok(None);
+        };
+        self.read_audio(frame.time)?;
+        Ok(Some(frame))
+    }
+}
+
+impl Reader {
+    unsafe fn read(&self, stream: u32) -> Result<(u32, i64, Option<IMFSample>)> {
+        let (mut flags, mut time, mut sample) = (0, 0, None);
+        let read = unsafe {
+            self.reader.ReadSample(
+                stream,
+                0,
+                None,
+                Some(&mut flags),
+                Some(&mut time),
+                Some(&mut sample),
+            )
+        };
+        if self.watchdog.as_ref().is_some_and(Watchdog::fired) {
+            return Err(MF_E_HW_MFT_FAILED_START_STREAMING.into());
+        }
+        read?;
+        if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
+            return Err(MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED.into());
+        }
+        Ok((flags, time, sample))
+    }
+
+    fn read_video(&mut self) -> Result<Option<Frame>> {
         unsafe {
             loop {
-                let (mut stream, mut flags, mut time, mut sample) = (0, 0, 0, None);
-                let any = MF_SOURCE_READER_ANY_STREAM.0 as u32;
-                let read = self.reader.ReadSample(
-                    if self.audio.is_some() { any } else { VIDEO },
-                    0,
-                    Some(&mut stream),
-                    Some(&mut flags),
-                    Some(&mut time),
-                    Some(&mut sample),
-                );
-                if self.watchdog.as_ref().is_some_and(Watchdog::fired) {
-                    return Err(MF_E_HW_MFT_FAILED_START_STREAMING.into());
-                }
-                read?;
+                let (flags, time, sample) = self.read(VIDEO)?;
                 if let Some(watchdog) = &self.watchdog {
                     watchdog.feed();
-                }
-                if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
-                    return Err(MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED.into());
-                }
-                if let Some((index, converter)) = &mut self.audio
-                    && stream == *index
-                {
-                    if let Some(sample) = sample {
-                        let buffer = sample.ConvertToContiguousBuffer()?;
-                        let (mut data, mut len) = (std::ptr::null_mut(), 0);
-                        buffer.Lock(&mut data, None, Some(&mut len))?;
-                        let input =
-                            std::slice::from_raw_parts(data as *const f32, len as usize / 4);
-                        let samples = converter.convert(input);
-                        buffer.Unlock()?;
-                        self.packets.push(Packet { time, samples });
-                    }
-                    continue;
                 }
                 if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                     return Ok(None);
@@ -548,6 +559,35 @@ impl FrameSource for Reader {
                 }));
             }
         }
+    }
+
+    /// Reads audio up to the video frame at `until`, so both streams advance together. (Asking
+    /// for any stream lets the reader favor video and leave the audio behind.)
+    // ponytail: blocks while a device sends video but no audio; capture cards send silence.
+    fn read_audio(&mut self, until: i64) -> Result<()> {
+        while let Some(audio) = &self.audio
+            && audio.next <= until
+        {
+            let index = audio.index;
+            let (flags, time, sample) = unsafe { self.read(index)? };
+            let Some(audio) = &mut self.audio else { break };
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                self.audio = None;
+                break;
+            }
+            let Some(sample) = sample else { continue };
+            unsafe {
+                let buffer = sample.ConvertToContiguousBuffer()?;
+                let (mut data, mut len) = (std::ptr::null_mut(), 0);
+                buffer.Lock(&mut data, None, Some(&mut len))?;
+                let input = std::slice::from_raw_parts(data as *const f32, len as usize / 4);
+                audio.next = time + audio.converter.duration(input.len());
+                let samples = audio.converter.convert(input);
+                buffer.Unlock()?;
+                self.packets.push(Packet { time, samples });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -598,6 +638,12 @@ impl Converter {
             position: 1.0,
             previous: vec![0.0; usize::from(to.1)],
         }
+    }
+
+    /// Media time (100 ns) that `samples` interleaved input samples last.
+    fn duration(&self, samples: usize) -> i64 {
+        let frames = (samples / usize::from(self.from.1)) as i64;
+        frames * 10_000_000 / i64::from(self.from.0)
     }
 
     /// Mono plays on every channel, extra channels stay silent, and more channels than the
