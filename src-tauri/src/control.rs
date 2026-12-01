@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use horus_core::cadence::GameFps;
 use horus_core::multiplier::Multiplier;
-use horus_core::state::{Device, Event, Mode, Rejected, Settings, State};
+use horus_core::state::{Device, Event, Mode, Rejected, Settings, State, Stats};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Runtime};
 
@@ -37,18 +37,6 @@ pub struct Snapshot {
 pub struct Errors {
     capture: Option<String>,
     frame_gen: Option<String>,
-}
-
-/// Payload of the `stats` event, `null` while not streaming.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)] // The pipeline emits it at least once a second (tasks 7.4, 10.3).
-pub struct Stats {
-    capture_fps: f64,
-    game_fps: u32,
-    output_fps: f64,
-    latency_ms: f64,
-    repeated_frames: u64,
 }
 
 fn snapshot(state: &State) -> Snapshot {

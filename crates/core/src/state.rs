@@ -66,6 +66,24 @@ pub enum Rejected {
     MultiplierNotOffered,
 }
 
+/// Live numbers for the control window, sent at least once a second while streaming.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stats {
+    pub capture_fps: f64,
+    pub game_fps: u32,
+    pub output_fps: f64,
+    pub latency_ms: f64,
+    pub repeated_frames: u64,
+}
+
+/// The app's two windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Window {
+    Control,
+    Video,
+}
+
 const DISCONNECTED: &str = "The capture device was disconnected.";
 
 #[derive(Debug, Default)]
@@ -148,6 +166,13 @@ impl State {
     /// to the choice when it fits again (a 60 fps menu must not undo x2 for a 30 fps game).
     pub fn multiplier(&self) -> Multiplier {
         self.settings.multiplier.fit(&self.offered())
+    }
+
+    /// Closing either window stops the stream. Returns whether the app exits: only for the
+    /// control window, so a closed video window comes back on the next start.
+    pub fn close(&mut self, window: Window) -> bool {
+        self.stop();
+        window == Window::Control
     }
 
     pub fn apply(&mut self, event: Event) -> Result<(), Rejected> {
@@ -450,6 +475,21 @@ mod tests {
         assert!(s.fullscreen());
         apply(&mut s, [Event::Stop]);
         assert!(!s.fullscreen());
+    }
+
+    #[test]
+    fn closing_the_video_window_stops_and_closing_the_control_window_exits() {
+        let mut s = streaming();
+        apply(&mut s, [Event::SetFullscreen(true)]);
+        assert!(!s.close(Window::Video));
+        assert!(!s.streaming() && !s.fullscreen());
+        assert_eq!(s.capture_error(), None);
+        assert_eq!(s.settings().mode, Some(HD));
+        // Start reopens the video window.
+        apply(&mut s, [Event::Start]);
+        assert!(s.streaming());
+        assert!(s.close(Window::Control));
+        assert!(!s.streaming());
     }
 
     #[test]

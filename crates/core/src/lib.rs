@@ -5,3 +5,4 @@ pub mod cadence;
 pub mod multiplier;
 pub mod schedule;
 pub mod state;
+pub mod window;
