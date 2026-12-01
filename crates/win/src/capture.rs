@@ -894,10 +894,15 @@ mod tests {
         assert!(times.is_sorted(), "{times:?}");
         let samples: Vec<f32> = packets.iter().flat_map(|p| p.samples.clone()).collect();
         // Three seconds of 48 kHz stereo, now 44.1 kHz mono.
+        let sizes: Vec<_> = packets
+            .iter()
+            .map(|p| (p.time / 10_000, p.samples.len()))
+            .collect();
         assert!(
             (samples.len() as i64 - 3 * 44100).abs() < 2000,
-            "{}",
-            samples.len()
+            "{} samples in (ms, samples) {sizes:?}; audio still on: {}",
+            samples.len(),
+            reader.audio.is_some()
         );
         // The first beep: 100 ms of 1 kHz at half scale.
         let beep = &samples[441..4410 - 441];
