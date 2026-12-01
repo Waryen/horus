@@ -918,7 +918,8 @@ mod tests {
             frequency(beep, 44100)
         );
         let peak = beep.iter().fold(0f32, |m, x| m.max(x.abs()));
-        assert!((0.45..=0.55).contains(&peak), "{peak}");
+        // 0.5 in the generator, -3 dB from ffmpeg's mono to stereo upmix.
+        assert!((0.33..=0.38).contains(&peak), "{peak}");
 
         let video_only = Reader::file(&device, &fixture("30in60_1080p.mp4"));
         assert!(!video_only.unwrap().enable_audio(48000, 2));

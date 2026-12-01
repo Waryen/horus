@@ -746,7 +746,10 @@ mod tests {
             .unwrap_or_else(|| {
                 let times: Vec<i64> = log.iter().map(|(_, t, _)| t / 10_000).collect();
                 let video = presented(&reports).len();
-                panic!("1 s never played: {video} frames, {refresh:?}, audio at (ms) {times:?}")
+                let stats: Vec<_> = reports.iter().filter(|r| matches!(r, Report::Stats(_))).collect();
+                panic!(
+                    "1 s never played: {video} frames, {refresh:?}, {stats:?}, audio at (ms) {times:?}"
+                )
             });
         // The clip itself: the beep is heard with the flash. Media Foundation may keep the AAC
         // encoder delay (21 ms), so this only checks the fixture is roughly right.
