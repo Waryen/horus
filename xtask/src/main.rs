@@ -4,7 +4,8 @@ use std::path::Path;
 use std::process::{Command, ExitCode};
 
 fn main() -> ExitCode {
-    // Tasks (gpu-check) are added with the features they check.
+    // Tasks (gpu-check) are added with the features they check. Windows-only tasks live in
+    // `#[cfg(windows)]` modules so `fixtures` still runs on macOS.
     match std::env::args().nth(1).as_deref() {
         Some("fixtures") => match fixtures() {
             Ok(()) => ExitCode::SUCCESS,
