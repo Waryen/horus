@@ -81,7 +81,9 @@ jobs:
         run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --no-progress -y }
       # Before the tests: the pipeline tests read the clips.
       - run: cargo xtask fixtures
-      - run: cargo test --workspace
+      # The A/V timing test runs alone: other WARP tests share the CPU and jitter its frames.
+      - run: cargo test --workspace -- --skip audio_stays_within
+      - run: cargo test -p win audio_stays_within -- --test-threads=1
       # What the runner can do for the pipeline tests; recorded in design.md (task 1.8).
       - run: cargo xtask runner-probe
       # No capture device on a hosted runner: the probe must still run and say so.
