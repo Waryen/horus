@@ -20,7 +20,14 @@ fn main() -> ExitCode {
             }
         },
         #[cfg(windows)]
-        Some("probe") => match probe::run(&report_path("probe")) {
+        Some("probe") => match probe::run(
+            match std::env::args().nth(2).as_deref() {
+                Some("--file") => std::env::args().nth(3).map(PathBuf::from),
+                _ => None,
+            }
+            .as_deref(),
+            &report_path("probe"),
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");
@@ -39,7 +46,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: cargo xtask fixtures | probe | runner-probe");
+            eprintln!("usage: cargo xtask fixtures | probe [--file <clip>] | runner-probe");
             ExitCode::FAILURE
         }
     }
