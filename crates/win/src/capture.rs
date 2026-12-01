@@ -7,6 +7,13 @@ use std::sync::{Arc, Condvar, Mutex, Once};
 use std::time::Duration;
 
 use horus_core::state::{Device, Mode};
+use windows::Win32::Devices::Properties::{DEVPKEY_Device_ContainerId, DEVPROPTYPE};
+use windows::Win32::Foundation::PROPERTYKEY;
+use windows::Win32::Media::Audio::{IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::System::Com::StructuredStorage::PropVariantToGUID;
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, STGM_READ};
+
+use crate::audio::Packet;
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
 use windows::Win32::Media::MediaFoundation::*;
@@ -37,6 +44,15 @@ pub trait FrameSource {
     fn format(&self) -> Format;
     /// The next frame, or `None` at the end of a file. An error means the source is lost.
     fn next(&mut self) -> Result<Option<Frame>>;
+    /// Delivers audio converted to `rate` and `channels` from now on, through
+    /// [`FrameSource::audio`]. Returns `false` if the source has none.
+    fn enable_audio(&mut self, _rate: u32, _channels: u16) -> bool {
+        false
+    }
+    /// The audio read since the last call.
+    fn audio(&mut self) -> Vec<Packet> {
+        Vec::new()
+    }
 }
 
 /// COM on this thread and Media Foundation for the process. Safe to call again.
@@ -322,6 +338,9 @@ pub struct Reader {
     source: Option<IMFMediaSource>,
     format: Format,
     watchdog: Option<Watchdog>,
+    /// The audio stream's index and its converter, once enabled.
+    audio: Option<(u32, Converter)>,
+    packets: Vec<Packet>,
 }
 
 impl Reader {
@@ -336,12 +355,18 @@ impl Reader {
                 &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
                 &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID,
             )?;
-            let link = wide(link);
+            let wide_link = wide(link);
             attrs.SetString(
                 &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
-                PCWSTR(link.as_ptr()),
+                PCWSTR(wide_link.as_ptr()),
             )?;
-            let source = MFCreateDeviceSource(&attrs)?;
+            let video = MFCreateDeviceSource(&attrs)?;
+            // A capture card's audio is a separate audio capture device in the same USB
+            // container: read both through one source, so they share a clock.
+            let source = match paired_audio(link) {
+                Some(audio) => aggregate(&video, &audio).unwrap_or(video),
+                None => video,
+            };
             let reader = MFCreateSourceReaderFromMediaSource(&source, &reader_attributes(device)?)?;
             let mut chosen: Option<IMFMediaType> = None;
             let mut index = 0;
@@ -402,6 +427,8 @@ impl Reader {
                 reader,
                 source,
                 watchdog: None,
+                audio: None,
+                packets: Vec::new(),
                 format: Format {
                     width: mode.width,
                     height: mode.height,
@@ -418,16 +445,61 @@ impl FrameSource for Reader {
         self.format
     }
 
-    // ponytail: synchronous reads block while a connected device sends nothing, so only an
-    // unplug or a reader error is noticed; an async reader with a timeout would catch a stall.
+    fn enable_audio(&mut self, rate: u32, channels: u16) -> bool {
+        unsafe {
+            // The first audio stream: its index among all streams, for `ReadSample`'s answer.
+            let index = (0..16).find(|&i| {
+                self.reader
+                    .GetNativeMediaType(i, 0)
+                    .and_then(|t| t.GetGUID(&MF_MT_MAJOR_TYPE))
+                    .is_ok_and(|major| major == MFMediaType_Audio)
+            });
+            let Some(index) = index else { return false };
+            let set = || -> Result<(u32, u16)> {
+                let native = self.reader.GetNativeMediaType(index, 0)?;
+                let from = (
+                    native.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?,
+                    native.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)? as u16,
+                );
+                // Decoded to float at its own rate and layout; `Converter` does the rest.
+                let wanted = MFCreateMediaType()?;
+                wanted.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
+                wanted.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
+                wanted.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 32)?;
+                wanted.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, from.0)?;
+                wanted.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, u32::from(from.1))?;
+                wanted.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, u32::from(from.1) * 4)?;
+                wanted.SetUINT32(
+                    &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+                    from.0 * u32::from(from.1) * 4,
+                )?;
+                self.reader.SetStreamSelection(index, true)?;
+                self.reader.SetCurrentMediaType(index, None, &wanted)?;
+                Ok(from)
+            };
+            match set() {
+                Ok(from) => {
+                    self.audio = Some((index, Converter::new(from, (rate, channels))));
+                    true
+                }
+                Err(_) => false,
+            }
+        }
+    }
+
+    fn audio(&mut self) -> Vec<Packet> {
+        std::mem::take(&mut self.packets)
+    }
+
     fn next(&mut self) -> Result<Option<Frame>> {
         unsafe {
             loop {
-                let (mut flags, mut time, mut sample) = (0, 0, None);
+                let (mut stream, mut flags, mut time, mut sample) = (0, 0, 0, None);
+                let any = MF_SOURCE_READER_ANY_STREAM.0 as u32;
                 let read = self.reader.ReadSample(
-                    VIDEO,
+                    if self.audio.is_some() { any } else { VIDEO },
                     0,
-                    None,
+                    Some(&mut stream),
                     Some(&mut flags),
                     Some(&mut time),
                     Some(&mut sample),
@@ -441,6 +513,21 @@ impl FrameSource for Reader {
                 }
                 if flags & MF_SOURCE_READERF_ERROR.0 as u32 != 0 {
                     return Err(MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED.into());
+                }
+                if let Some((index, converter)) = &mut self.audio
+                    && stream == *index
+                {
+                    if let Some(sample) = sample {
+                        let buffer = sample.ConvertToContiguousBuffer()?;
+                        let (mut data, mut len) = (std::ptr::null_mut(), 0);
+                        buffer.Lock(&mut data, None, Some(&mut len))?;
+                        let input =
+                            std::slice::from_raw_parts(data as *const f32, len as usize / 4);
+                        let samples = converter.convert(input);
+                        buffer.Unlock()?;
+                        self.packets.push(Packet { time, samples });
+                    }
+                    continue;
                 }
                 if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
                     return Ok(None);
@@ -485,6 +572,138 @@ unsafe fn reader_attributes(device: &ID3D11Device) -> Result<IMFAttributes> {
         // Converts MJPG and YUY2 device types to NV12 on the GPU.
         attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
         Ok(attrs)
+    }
+}
+
+/// Converts interleaved float audio between channel layouts and sample rates, across packets.
+pub struct Converter {
+    from: (u32, u16),
+    to: (u32, u16),
+    /// Position of the next output frame in input frames, counted from `previous`.
+    position: f64,
+    /// The last input frame of the previous packet, in the output layout.
+    previous: Vec<f32>,
+}
+
+impl Converter {
+    pub fn new(from: (u32, u16), to: (u32, u16)) -> Self {
+        Self {
+            from,
+            to,
+            position: 1.0,
+            previous: vec![0.0; usize::from(to.1)],
+        }
+    }
+
+    /// Mono plays on every channel, extra channels stay silent, and more channels than the
+    /// output has fold into the first two (or one).
+    fn map(&self, frame: &[f32], out: &mut Vec<f32>) {
+        let (n, m) = (frame.len(), usize::from(self.to.1));
+        for c in 0..m {
+            out.push(match (n, m) {
+                (1, _) => frame[0],
+                (_, 1) => frame.iter().take(2).sum::<f32>() / n.min(2) as f32,
+                _ if c < n => frame[c],
+                _ => 0.0,
+            });
+        }
+    }
+
+    // ponytail: linear interpolation; fine for passthrough at 44.1 or 48 kHz, a polyphase
+    // filter if anyone hears the difference.
+    pub fn convert(&mut self, input: &[f32]) -> Vec<f32> {
+        let (from_channels, to_channels) = (usize::from(self.from.1), usize::from(self.to.1));
+        let mut frames = std::mem::take(&mut self.previous);
+        for frame in input.chunks_exact(from_channels) {
+            self.map(frame, &mut frames);
+        }
+        let count = frames.len() / to_channels;
+        let step = f64::from(self.from.0) / f64::from(self.to.0);
+        let mut out = Vec::with_capacity((input.len() as f64 / step) as usize + to_channels);
+        while self.position + 1.0 < count as f64 {
+            let i = self.position as usize;
+            let f = (self.position - i as f64) as f32;
+            for c in 0..to_channels {
+                let (a, b) = (
+                    frames[i * to_channels + c],
+                    frames[(i + 1) * to_channels + c],
+                );
+                out.push(a + (b - a) * f);
+            }
+            self.position += step;
+        }
+        self.position -= (count - 1) as f64;
+        self.previous = frames.split_off((count - 1) * to_channels);
+        out
+    }
+}
+
+/// The audio capture source in the same USB container as the video device `link`.
+fn paired_audio(link: &str) -> Option<IMFMediaSource> {
+    unsafe {
+        let container = {
+            let link = wide(link);
+            let (mut ty, mut guid, mut size) = (DEVPROPTYPE::default(), GUID::zeroed(), 16u32);
+            let r = CM_Get_Device_Interface_PropertyW(
+                PCWSTR(link.as_ptr()),
+                &DEVPKEY_Device_ContainerId,
+                &mut ty,
+                Some(&mut guid as *mut GUID as *mut u8),
+                &mut size,
+                0,
+            );
+            (r == CR_SUCCESS).then_some(guid)?
+        };
+        let endpoints: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let mut attrs = None;
+        MFCreateAttributes(&mut attrs, 1).ok()?;
+        let attrs = attrs?;
+        attrs
+            .SetGUID(
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_AUDCAP_GUID,
+            )
+            .ok()?;
+        let (mut array, mut count) = (std::ptr::null_mut(), 0);
+        MFEnumDeviceSources(&attrs, &mut array, &mut count).ok()?;
+        let activates = if array.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(array, count as usize).to_vec()
+        };
+        CoTaskMemFree(Some(array as _));
+        let key = PROPERTYKEY {
+            fmtid: DEVPKEY_Device_ContainerId.fmtid,
+            pid: DEVPKEY_Device_ContainerId.pid,
+        };
+        activates.into_iter().flatten().find_map(|activate| {
+            let id = string(
+                &activate,
+                &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_AUDCAP_ENDPOINT_ID,
+            )
+            .ok()?;
+            let id = wide(&id);
+            let store = endpoints
+                .GetDevice(PCWSTR(id.as_ptr()))
+                .ok()?
+                .OpenPropertyStore(STGM_READ)
+                .ok()?;
+            let value = store.GetValue(&key).ok()?;
+            (PropVariantToGUID(&value).ok()? == container)
+                .then(|| activate.ActivateObject::<IMFMediaSource>().ok())
+                .flatten()
+        })
+    }
+}
+
+/// One source that reads both: their timestamps share the capture clock.
+unsafe fn aggregate(video: &IMFMediaSource, audio: &IMFMediaSource) -> Result<IMFMediaSource> {
+    unsafe {
+        let sources = MFCreateCollection()?;
+        sources.AddElement(video)?;
+        sources.AddElement(audio)?;
+        MFCreateAggregateSource(&sources)
     }
 }
 
@@ -572,6 +791,74 @@ mod tests {
             panic!("stopped watchdogs never fire")
         }));
         std::thread::sleep(Duration::from_millis(150));
+    }
+
+    #[test]
+    fn converter_maps_channels() {
+        let mut up = Converter::new((48000, 1), (48000, 2));
+        assert_eq!(up.convert(&[0.1, 0.2, 0.3]), [0.1, 0.1, 0.2, 0.2]);
+        // The last frame of a packet comes out with the next one.
+        assert_eq!(up.convert(&[0.4]), [0.3, 0.3]);
+        let mut down = Converter::new((48000, 6), (48000, 2));
+        let surround = [0.1, 0.2, 0.9, 0.9, 0.9, 0.9];
+        assert_eq!(down.convert(&[surround, surround].concat()), [0.1, 0.2]);
+        let mut mono = Converter::new((48000, 2), (48000, 1));
+        assert_eq!(mono.convert(&[0.2, 0.4, 0.0, 0.0]), [0.3f32]);
+        let mut wide = Converter::new((48000, 2), (48000, 4));
+        assert_eq!(wide.convert(&[0.5, -0.5, 0.0, 0.0]), [0.5, -0.5, 0.0, 0.0]);
+    }
+
+    /// Frequency of a mono signal from its rising zero crossings.
+    fn frequency(samples: &[f32], rate: u32) -> f64 {
+        let rising = samples
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        rising as f64 * f64::from(rate) / samples.len() as f64
+    }
+
+    #[test]
+    fn converter_resamples_across_packets_keeping_pitch_and_level() {
+        let tone: Vec<f32> = (0..44100)
+            .map(|i| 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 44100.0).sin())
+            .collect();
+        let mut c = Converter::new((44100, 1), (48000, 1));
+        let out: Vec<f32> = tone.chunks(441).flat_map(|p| c.convert(p)).collect();
+        assert!((out.len() as i64 - 48000).abs() <= 2, "{}", out.len());
+        assert!((frequency(&out, 48000) - 1000.0).abs() < 2.0);
+        let peak = out.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!((0.49..=0.5).contains(&peak), "{peak}");
+    }
+
+    #[test]
+    fn a_file_delivers_its_audio_converted() {
+        let (device, _) = d3d::device(true).unwrap();
+        let mut reader = Reader::file(&device, &fixture("flash_beep_360p.mp4")).unwrap();
+        assert!(reader.enable_audio(44100, 1));
+        let mut packets = Vec::new();
+        while reader.next().unwrap().is_some() {
+            packets.extend(reader.audio());
+        }
+        assert!(packets.windows(2).all(|p| p[0].time < p[1].time));
+        let samples: Vec<f32> = packets.iter().flat_map(|p| p.samples.clone()).collect();
+        // Three seconds of 48 kHz stereo, now 44.1 kHz mono.
+        assert!(
+            (samples.len() as i64 - 3 * 44100).abs() < 2000,
+            "{}",
+            samples.len()
+        );
+        // The first beep: 100 ms of 1 kHz at half scale.
+        let beep = &samples[441..4410 - 441];
+        assert!(
+            (frequency(beep, 44100) - 1000.0).abs() < 15.0,
+            "{}",
+            frequency(beep, 44100)
+        );
+        let peak = beep.iter().fold(0f32, |m, x| m.max(x.abs()));
+        assert!((0.45..=0.55).contains(&peak), "{peak}");
+
+        let video_only = Reader::file(&device, &fixture("30in60_1080p.mp4"));
+        assert!(!video_only.unwrap().enable_audio(48000, 2));
     }
 
     #[test]

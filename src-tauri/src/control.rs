@@ -31,6 +31,7 @@ pub struct Snapshot {
     output_fps: Option<u32>,
     output_size: Option<(u32, u32)>,
     frame_gen_unavailable: Option<String>,
+    no_audio: Option<String>,
     errors: Errors,
 }
 
@@ -54,6 +55,7 @@ fn snapshot(state: &State) -> Snapshot {
         output_fps: state.output_fps(),
         output_size: state.video_size().filter(|_| state.streaming()),
         frame_gen_unavailable: state.frame_gen_unavailable().map(str::to_owned),
+        no_audio: state.no_audio().map(str::to_owned),
         errors: Errors {
             capture: state.capture_error().map(str::to_owned),
             frame_gen: state.frame_gen_error().map(str::to_owned),
@@ -283,6 +285,7 @@ fn report<R: Runtime>(handle: &AppHandle<R>, report: Report) {
             Ok(())
         }),
         Report::Lost(reason) => change(handle, &app, |s| ok(s.apply(Event::CaptureLost(reason)))),
+        Report::Audio(reason) => change(handle, &app, |s| ok(s.apply(Event::Audio(reason)))),
     };
     if let Err(e) = result {
         log::error!("pipeline report: {e}");
@@ -469,6 +472,8 @@ mod tests {
         commands::set_source(handle.clone(), handle.state(), "4ks".into()).unwrap();
         commands::set_capture_mode(handle.clone(), handle.state(), HD).unwrap();
         wait("state", &|s| s["streaming"] == true);
+        // A video-only clip (or a runner without an output device): the state says so.
+        wait("state", &|s| s["noAudio"].is_string());
         // Detection updates the state first; the next stats carry it.
         let state = wait("state", &|s| s["gameFps"] == 30);
         // The window's real client size: Windows narrows it on a small runner screen.

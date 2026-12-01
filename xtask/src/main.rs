@@ -97,18 +97,39 @@ fn fixtures() -> Result<(), String> {
             bar = width / 8,
             speed = width / 4,
         );
-        let file = dir.join(format!("{name}.mp4"));
-        let status = Command::new("ffmpeg")
-            .args(["-hide_banner", "-loglevel", "error", "-y"])
-            .args(["-filter_complex", &graph])
-            .args(encoder.split_whitespace())
-            .arg(&file)
-            .status()
-            .map_err(|e| format!("could not run ffmpeg: {e}"))?;
-        if !status.success() {
-            return Err(format!("ffmpeg failed on {name}: {status}"));
-        }
-        println!("{}", file.display());
+        ffmpeg(&dir, name, &graph, encoder, &[])?;
     }
+    // A/V sync: a one-frame white flash and a 100 ms 1 kHz beep at 0, 1 and 2 seconds, 30 fps
+    // content in a 60 Hz signal, 48 kHz stereo AAC.
+    let graph = "color=black:s=640x360:r=30:d=3[bg];color=white:s=640x360:r=30[fl];\
+                 [bg][fl]overlay=enable='lt(mod(t\\,1)\\,0.02)':shortest=1,fps=60[v];\
+                 aevalsrc='0.5*sin(2*PI*1000*t)*lt(mod(t\\,1)\\,0.1)':s=48000:d=3,\
+                 aformat=channel_layouts=stereo[a]";
+    let audio = ["-map", "[v]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k"];
+    ffmpeg(&dir, "flash_beep_360p", graph, sdr, &audio)?;
+    Ok(())
+}
+
+/// Encodes `graph` into `<dir>/<name>.mp4`.
+fn ffmpeg(
+    dir: &Path,
+    name: &str,
+    graph: &str,
+    encoder: &str,
+    extra: &[&str],
+) -> Result<(), String> {
+    let file = dir.join(format!("{name}.mp4"));
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-filter_complex", graph])
+        .args(extra)
+        .args(encoder.split_whitespace())
+        .arg(&file)
+        .status()
+        .map_err(|e| format!("could not run ffmpeg: {e}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg failed on {name}: {status}"));
+    }
+    println!("{}", file.display());
     Ok(())
 }

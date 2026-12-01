@@ -3,6 +3,7 @@
 //! Windows only: on other hosts the crate is empty, and `scripts/check-windows.sh` checks it.
 #![cfg(windows)]
 
+pub mod audio;
 pub mod capture;
 pub mod d3d;
 pub mod fruc;

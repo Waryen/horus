@@ -24,6 +24,7 @@ const streaming: Snapshot = {
   outputFps: 60,
   outputSize: [1280, 720],
   frameGenUnavailable: null,
+  noAudio: null,
   errors: { capture: null, frameGen: null },
 };
 
@@ -170,4 +171,14 @@ test("a rejected command is shown", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe(
     "That multiplier does not fit this display.",
   );
+});
+
+test("a stream without sound says why", async () => {
+  await open(streaming);
+  expect(screen.queryByText("This capture device has no audio.")).toBeNull();
+  await send("state", {
+    ...streaming,
+    noAudio: "This capture device has no audio.",
+  });
+  screen.getByText("This capture device has no audio.");
 });

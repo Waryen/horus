@@ -55,6 +55,9 @@ pub enum Event {
     CaptureLost(String),
     FrameGenUnavailable(String),
     FrameGenFailed(String),
+    /// Why the stream plays without sound (no audio on the device, no output device), or
+    /// `None` when it has sound.
+    Audio(Option<String>),
 }
 
 /// A request that is not among the offered choices.
@@ -98,6 +101,7 @@ pub struct State {
     capture_error: Option<String>,
     frame_gen_error: Option<String>,
     frame_gen_unavailable: Option<String>,
+    no_audio: Option<String>,
 }
 
 impl State {
@@ -141,6 +145,11 @@ impl State {
 
     pub fn frame_gen_error(&self) -> Option<&str> {
         self.frame_gen_error.as_deref()
+    }
+
+    /// Why the stream has no sound, while streaming.
+    pub fn no_audio(&self) -> Option<&str> {
+        self.no_audio.as_deref()
     }
 
     pub fn frame_gen_unavailable(&self) -> Option<&str> {
@@ -231,6 +240,11 @@ impl State {
                 }
             }
             Event::FrameGenUnavailable(reason) => self.frame_gen_unavailable = Some(reason),
+            Event::Audio(reason) => {
+                if self.streaming {
+                    self.no_audio = reason;
+                }
+            }
             Event::FrameGenFailed(reason) => {
                 self.settings.multiplier = Multiplier::Off;
                 self.frame_gen_error = Some(reason);
@@ -275,6 +289,7 @@ impl State {
         self.streaming = false;
         self.fullscreen = false;
         self.detected_fps = None;
+        self.no_audio = None;
     }
 }
 
@@ -490,6 +505,25 @@ mod tests {
         assert!(s.streaming());
         assert!(s.close(Window::Control));
         assert!(!s.streaming());
+    }
+
+    #[test]
+    fn missing_audio_shows_while_streaming() {
+        let mut s = State::default();
+        apply(&mut s, [Event::Audio(Some("none".into()))]);
+        assert_eq!(s.no_audio(), None, "only a running stream has audio");
+        let mut s = streaming();
+        apply(
+            &mut s,
+            [Event::Audio(Some(
+                "This capture device has no audio.".into(),
+            ))],
+        );
+        assert_eq!(s.no_audio(), Some("This capture device has no audio."));
+        apply(&mut s, [Event::Stop]);
+        assert_eq!(s.no_audio(), None);
+        apply(&mut s, [Event::Start, Event::Audio(None)]);
+        assert_eq!(s.no_audio(), None);
     }
 
     #[test]

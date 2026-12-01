@@ -24,6 +24,8 @@ export type Snapshot = {
   outputFps: number | null;
   outputSize: [number, number] | null;
   frameGenUnavailable: string | null;
+  /** Why the stream has no sound, while streaming. */
+  noAudio: string | null;
   errors: Errors;
 };
 export type Stats = {
@@ -163,6 +165,7 @@ export function App() {
         </select>
       </Field>
       {view.frameGenUnavailable && <p>{view.frameGenUnavailable}</p>}
+      {view.noAudio && <p>{view.noAudio}</p>}
 
       <button
         disabled={!view.streaming && !mode}
