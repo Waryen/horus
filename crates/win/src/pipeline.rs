@@ -161,6 +161,8 @@ struct Screen<'a> {
     /// How long a presented frame takes to reach the screen: one refresh.
     queue: Duration,
     presented: u32,
+    /// When the first frame for this source frame was presented.
+    first: Option<Instant>,
 }
 
 impl Screen<'_> {
@@ -172,7 +174,9 @@ impl Screen<'_> {
         report: &mut dyn FnMut(Report),
     ) -> Result<()> {
         self.window.present(self.renderer, frame)?;
-        let at = Instant::now() + self.queue;
+        let now = Instant::now();
+        self.first.get_or_insert(now);
+        let at = now + self.queue;
         report(Report::Presented {
             generated,
             time,
@@ -229,7 +233,7 @@ fn run(
     let mut refresh = window.refresh_hz();
     report(Report::Refresh(refresh));
     report(Report::VideoSize(w, h));
-    let (mut delay_sent, mut overhead_ema) = (None, None);
+    let (mut delay_sent, mut lag_ema) = (None, None);
 
     let mut n = 0usize;
     let mut second = (Instant::now(), 0u32, 0u32);
@@ -301,34 +305,12 @@ fn run(
         n += 1;
         second.1 += 1;
 
-        // Audio is held as long as the video: the time a frame takes to get here (smoothed),
-        // plus the core delay of the schedule ahead, recomputed whenever a setting moves it.
-        // Generation that fits in an output interval adds nothing: the schedule absorbs it.
-        let overhead = arrived.elapsed();
-        let smooth = overhead_ema.map_or(overhead, |s: Duration| {
-            s.mul_f64(0.9) + overhead.mul_f64(0.1)
-        });
-        overhead_ema = Some(smooth);
-        let ahead = match &frame_gen {
-            Some((m, fps, _)) => {
-                let interval = Duration::from_secs(1) / (*fps * m.factor());
-                video_delay(*fps, *m, processing.saturating_sub(interval), queue)
-            }
-            None => queue,
-        };
-        let delay = smooth + ahead;
-        if let Some(player) = &player
-            && delay_sent.is_none_or(|d: Duration| d.abs_diff(delay) > Duration::from_millis(2))
-        {
-            player.delay(delay);
-            delay_sent = Some(delay);
-        }
-
         let mut screen = Screen {
             window: &window,
             renderer: &renderer,
             queue,
             presented: 0,
+            first: None,
         };
         match &mut frame_gen {
             // A repeat carries no motion: it is dropped, and the generated frames take its place.
@@ -372,6 +354,30 @@ fn run(
             _ => screen.show(now, false, time, report)?,
         }
         second.2 += screen.presented;
+
+        // Audio is held as long as the video: from a frame's arrival to its first present
+        // (smoothed), plus the core delay of the schedule after it, recomputed whenever a
+        // setting moves it. Generation that fits in an output interval adds nothing: the
+        // schedule absorbs it.
+        if let Some(first) = screen.first {
+            let lag = first - arrived;
+            let smooth = lag_ema.map_or(lag, |s: Duration| s.mul_f64(0.9) + lag.mul_f64(0.1));
+            lag_ema = Some(smooth);
+            let ahead = match &frame_gen {
+                Some((m, fps, _)) => {
+                    let interval = Duration::from_secs(1) / (*fps * m.factor());
+                    video_delay(*fps, *m, processing.saturating_sub(interval), queue)
+                }
+                None => queue,
+            };
+            let delay = smooth + ahead;
+            if let Some(player) = &player
+                && delay_sent.is_none_or(|d: Duration| d.abs_diff(delay) > Duration::from_millis(2))
+            {
+                player.delay(delay);
+                delay_sent = Some(delay);
+            }
+        }
 
         let elapsed = second.0.elapsed();
         if elapsed >= Duration::from_secs(1) {
