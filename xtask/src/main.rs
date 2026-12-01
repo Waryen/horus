@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 #[cfg(windows)]
+mod probe;
+#[cfg(windows)]
 mod runner_probe;
 
 fn main() -> ExitCode {
@@ -11,6 +13,14 @@ fn main() -> ExitCode {
     // `#[cfg(windows)]` modules so `fixtures` still runs on macOS.
     match std::env::args().nth(1).as_deref() {
         Some("fixtures") => match fixtures() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        #[cfg(windows)]
+        Some("probe") => match probe::run(&report_path("probe")) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("{e}");
@@ -29,7 +39,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: cargo xtask fixtures | runner-probe");
+            eprintln!("usage: cargo xtask fixtures | probe | runner-probe");
             ExitCode::FAILURE
         }
     }

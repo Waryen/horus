@@ -83,6 +83,9 @@ jobs:
       - run: cargo xtask fixtures
       # What the runner can do for the pipeline tests; recorded in design.md (task 1.8).
       - run: cargo xtask runner-probe
+      # No capture device on a hosted runner: the probe must still run and say so.
+      - run: cargo xtask probe
+      - run: if (-not (Select-String -Quiet 'no capture device found' target/debug/probe.txt)) { exit 1 }
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
       # Test kit for the Windows PC: installer, release xtask.exe and fixtures next to it.

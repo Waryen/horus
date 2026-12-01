@@ -268,7 +268,7 @@ fn decode(
     }
 }
 
-fn fourcc(guid: windows::core::GUID) -> String {
+pub fn fourcc(guid: windows::core::GUID) -> String {
     String::from_utf8_lossy(&guid.data1.to_le_bytes()).into_owned()
 }
 
