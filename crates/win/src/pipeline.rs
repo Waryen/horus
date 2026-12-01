@@ -728,9 +728,8 @@ mod tests {
         assert!(reports.contains(&Report::Audio(None)), "{reports:?}");
 
         let rate = 48000;
+        let log = log.lock().unwrap();
         let (heard, onset) = log
-            .lock()
-            .unwrap()
             .iter()
             .filter(|(_, time, _)| *time > 5_000_000)
             .find_map(|(written, time, samples)| {
@@ -742,7 +741,6 @@ mod tests {
                 ))
             })
             .unwrap_or_else(|| {
-                let log = log.lock().unwrap();
                 let times: Vec<i64> = log.iter().map(|(_, t, _)| t / 10_000).collect();
                 let video = reports
                     .iter()
