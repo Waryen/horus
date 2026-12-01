@@ -81,6 +81,8 @@ jobs:
       - name: Install ffmpeg
         run: if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg --no-progress -y }
       - run: cargo xtask fixtures
+      # What the runner can do for the pipeline tests; recorded in design.md (task 1.8).
+      - run: cargo xtask runner-probe
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
       # Test kit for the Windows PC: installer, release xtask.exe and fixtures next to it.

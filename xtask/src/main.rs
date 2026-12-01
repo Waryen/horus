@@ -3,6 +3,9 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+#[cfg(windows)]
+mod runner_probe;
+
 fn main() -> ExitCode {
     // Tasks (gpu-check) are added with the features they check. Windows-only tasks live in
     // `#[cfg(windows)]` modules so `fixtures` still runs on macOS.
@@ -14,8 +17,19 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        #[cfg(windows)]
+        Some("runner-probe") => {
+            let report = report_path("runner-probe");
+            match runner_probe::run(&fixtures_dir(), &report) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
-            eprintln!("usage: cargo xtask fixtures");
+            eprintln!("usage: cargo xtask fixtures | runner-probe");
             ExitCode::FAILURE
         }
     }
@@ -31,6 +45,13 @@ fn fixtures_dir() -> PathBuf {
         Some(dir) if dir.is_dir() => dir,
         _ => Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures"),
     }
+}
+
+/// `<name>.txt` next to the executable: what the maintainer sends back from the Windows PC.
+#[cfg(windows)]
+fn report_path(name: &str) -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_default();
+    exe.with_file_name(format!("{name}.txt"))
 }
 
 /// Writes the test clips into [`fixtures_dir`] with the `ffmpeg` on `PATH`.
