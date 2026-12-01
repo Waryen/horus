@@ -98,8 +98,8 @@ fn save(path: &Path, settings: &Settings) -> io::Result<()> {
 pub struct App {
     state: Mutex<State>,
     settings_file: PathBuf,
-    /// The running pipeline, its source and the fullscreen state last sent to it.
-    pipeline: Mutex<Option<(Source, Pipeline, bool)>>,
+    /// The running pipeline, its source and what was last sent to it.
+    pipeline: Mutex<Option<(Source, Pipeline, Sent)>>,
     watch: Mutex<Option<Watch>>,
     /// Plays this clip instead of the selected device: for tests.
     file: Option<PathBuf>,
@@ -128,6 +128,18 @@ impl App {
         .map_err(|e| format!("Could not list capture devices: {e}"))?;
         *self.watch.lock().unwrap() = Some(watch);
         Ok(())
+    }
+
+    /// Whether frame generation can run on this PC's GPU; the multipliers stay hidden if not.
+    pub fn check_frame_gen<R: Runtime>(&self, handle: &AppHandle<R>, warp: bool) {
+        let reason = match win::d3d::device(warp) {
+            Ok((device, _)) => win::fruc::unavailable(&device),
+            Err(e) => Some(format!("No Direct3D 11 GPU: {}", e.message())),
+        };
+        if let Some(reason) = reason {
+            log::info!("frame generation unavailable: {reason}");
+            let _ = dispatch(handle, self, Event::FrameGenUnavailable(reason));
+        }
     }
 
     /// The control window closed: stop capture before the app exits.
@@ -179,7 +191,7 @@ fn change<R: Runtime>(
 /// told about fullscreen. A pipeline's own reports pass `start: false`: they may stop it, but
 /// a new one is only started from a command, after the old one has let go of the device.
 fn reconcile<R: Runtime>(handle: &AppHandle<R>, app: &App, start: bool) {
-    let (wanted, fullscreen) = {
+    let (wanted, now) = {
         let state = app.state.lock().unwrap();
         let source = state.settings().device.clone().zip(state.settings().mode);
         let wanted = source
@@ -188,17 +200,18 @@ fn reconcile<R: Runtime>(handle: &AppHandle<R>, app: &App, start: bool) {
                 Some(file) => Source::File(file.clone()),
                 None => Source::Device { link, mode },
             });
-        (wanted, state.fullscreen())
+        let now = Sent {
+            fullscreen: state.fullscreen(),
+            frame_gen: (state.multiplier(), state.game_fps()),
+        };
+        (wanted, now)
     };
     // Never wait for a pipeline while holding a lock its reports need.
     let old = {
         let mut pipeline = app.pipeline.lock().unwrap();
         match &mut *pipeline {
             Some((source, running, sent)) if Some(&*source) == wanted.as_ref() => {
-                if *sent != fullscreen {
-                    running.send(Control::Fullscreen(fullscreen));
-                    *sent = fullscreen;
-                }
+                sent.update(running, now);
                 return;
             }
             _ => pipeline.take(),
@@ -212,17 +225,42 @@ fn reconcile<R: Runtime>(handle: &AppHandle<R>, app: &App, start: bool) {
     if pipeline.is_none() {
         let reports = handle.clone();
         let running = Pipeline::start(source.clone(), move |r| report(&reports, r));
-        if fullscreen {
-            running.send(Control::Fullscreen(true));
+        let mut sent = Sent::default();
+        sent.update(&running, now);
+        *pipeline = Some((source, running, sent));
+    }
+}
+
+/// The settings a pipeline has been told about.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Sent {
+    fullscreen: bool,
+    frame_gen: (Multiplier, Option<u32>),
+}
+
+impl Sent {
+    fn update(&mut self, pipeline: &Pipeline, now: Sent) {
+        if self.fullscreen != now.fullscreen {
+            pipeline.send(Control::Fullscreen(now.fullscreen));
         }
-        *pipeline = Some((source, running, fullscreen));
+        if self.frame_gen != now.frame_gen {
+            pipeline.send(Control::FrameGen(now.frame_gen.0, now.frame_gen.1));
+        }
+        *self = now;
     }
 }
 
 /// What the pipeline thread tells the app.
 fn report<R: Runtime>(handle: &AppHandle<R>, report: Report) {
+    if let Report::Presented { .. } = report {
+        return;
+    }
     let app = handle.state::<App>();
     let result = match report {
+        Report::Presented { .. } => Ok(()),
+        Report::FrameGenFailed(reason) => {
+            change(handle, &app, |s| ok(s.apply(Event::FrameGenFailed(reason))))
+        }
         Report::VideoSize(w, h) => change(handle, &app, |s| ok(s.apply(Event::VideoSize(w, h)))),
         Report::Refresh(hz) => change(handle, &app, |s| ok(s.apply(Event::Refresh(hz)))),
         Report::Detected(fps) => change(handle, &app, |s| ok(s.apply(Event::Detected(fps)))),
@@ -424,12 +462,17 @@ mod tests {
             modes: vec![HD],
         };
         dispatch(&handle, &handle.state::<App>(), Event::Devices(vec![card])).unwrap();
+        // No NVIDIA GPU on a runner: frame generation is unavailable, playback still works.
+        handle.state::<App>().check_frame_gen(&handle, true);
+        let state = wait("state", &|s| !s["frameGenUnavailable"].is_null());
+        assert_eq!(state["offered"], serde_json::json!([]));
         commands::set_source(handle.clone(), handle.state(), "4ks".into()).unwrap();
         commands::set_capture_mode(handle.clone(), handle.state(), HD).unwrap();
         wait("state", &|s| s["streaming"] == true);
         // Detection updates the state first; the next stats carry it.
         let state = wait("state", &|s| s["gameFps"] == 30);
-        assert_eq!(state["outputSize"], serde_json::json!([1280, 720]));
+        // The window's real client size: Windows narrows it on a small runner screen.
+        assert!(state["outputSize"][1].as_u64().unwrap() > 0, "{state}");
         let stats = wait("stats", &|s| s["gameFps"] == 30);
         assert!(stats["captureFps"].as_f64().unwrap() > 0.0, "{stats}");
 
@@ -441,6 +484,39 @@ mod tests {
         assert!(handle.state::<App>().pipeline.lock().unwrap().is_some());
         handle.state::<App>().shutdown();
         assert!(handle.state::<App>().pipeline.lock().unwrap().is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn moving_to_a_slower_monitor_lowers_the_multiplier() {
+        let dir = std::env::temp_dir().join(format!("horus-refresh-{}", std::process::id()));
+        let mock = tauri::test::mock_app();
+        mock.manage(App::load(dir.join("settings.json")));
+        let handle = mock.handle().clone();
+        let app = handle.state::<App>();
+        let card = Device {
+            id: "4ks".into(),
+            name: "Game Capture 4K S".into(),
+            modes: vec![HD],
+        };
+        for event in [
+            Event::Devices(vec![card]),
+            Event::SelectDevice("4ks".into()),
+            Event::SetGameFps(GameFps::Fps30),
+        ] {
+            dispatch(&handle, &app, event).unwrap();
+        }
+        // The pipeline reports the refresh rate of the monitor showing the video window.
+        report(&handle, Report::Refresh(120.0));
+        dispatch(&handle, &app, Event::SetMultiplier(Multiplier::X4)).unwrap();
+        report(&handle, Report::Refresh(60.0));
+        let now = snapshot(&app.state.lock().unwrap());
+        assert_eq!(
+            (now.multiplier, now.offered),
+            (Multiplier::X2, vec![Multiplier::X2])
+        );
+        report(&handle, Report::Refresh(144.0));
+        assert_eq!(app.state.lock().unwrap().multiplier(), Multiplier::X4);
         fs::remove_dir_all(dir).unwrap();
     }
 

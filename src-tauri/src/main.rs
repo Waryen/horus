@@ -31,6 +31,8 @@ fn main() {
             if let Err(e) = app.state::<control::App>().watch_devices(app.handle()) {
                 log::error!("{e}");
             }
+            app.state::<control::App>()
+                .check_frame_gen(app.handle(), false);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
