@@ -6,6 +6,8 @@
 pub mod capture;
 pub mod d3d;
 pub mod metric;
+pub mod pipeline;
+pub mod video;
 
 /// The generated test clips (`cargo xtask fixtures`), for tests.
 #[cfg(test)]

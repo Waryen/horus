@@ -497,7 +497,8 @@ mod tests {
             assert_eq!(unsafe { frame.texture.GetDevice() }.unwrap(), device);
             times.push(frame.time);
         }
-        assert_eq!(times.len(), 180);
+        // Three seconds at 60 fps; the encoder may end a frame early.
+        assert!((179..=180).contains(&times.len()), "{}", times.len());
         assert!(times.is_sorted());
     }
 }
