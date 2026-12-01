@@ -33,7 +33,12 @@ unsafe fn list(out: &mut String) -> Result<()> {
         let mut array = std::ptr::null_mut();
         let mut count = 0;
         MFEnumDeviceSources(&attrs, &mut array, &mut count)?;
-        let devices = std::slice::from_raw_parts(array, count as usize).to_vec();
+        // With no device the array is null, which `from_raw_parts` does not accept.
+        let devices = if array.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(array, count as usize).to_vec()
+        };
         CoTaskMemFree(Some(array as _));
 
         if devices.is_empty() {
