@@ -15,7 +15,7 @@ All code is written on macOS. A task without a tag is complete when it passes on
 
 ## 2. Spike 1: Media Foundation capture into D3D11 from Rust
 
-- [ ] 2.1 Add `xtask.exe probe` listing UVC devices and their media types through `windows-rs` and writing a report file; verify in CI that it builds, runs with no device and writes a report saying none was found
+- [x] 2.1 Add `xtask.exe probe` listing UVC devices and their media types through `windows-rs` and writing a report file; verify in CI that it builds, runs with no device and writes a report saying none was found
 - [ ] 2.2 Extend the probe to open a source with `IMFSourceReader` on an `IMFDXGIDeviceManager`, receive frames as D3D11 textures (texture handles, not CPU buffers) and report the measured frame rate; verify in CI with a fixture file, or the fallback from 1.8
 - [ ] 2.3 **[Windows]** Run `xtask.exe probe` with the 4K S and a PS5, once in SDR and once in HDR; verify the report lists 1080p60 and 4K60, shows whether a 10-bit (P010) type appears in HDR, and shows frames arriving as textures at the mode rate
 - [ ] 2.4 Write the spike findings (formats, HDR availability, pitfalls) into design.md; if P010 is not available, stop and revisit the HDR scope with the user before group 8; verify design.md records each item
