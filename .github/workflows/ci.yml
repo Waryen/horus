@@ -119,6 +119,14 @@ jobs:
           Copy-Item target/release/xtask.exe kit/
           Copy-Item fixtures/*.mp4 kit/fixtures/
           Get-ChildItem -Recurse kit | Select-Object -ExpandProperty FullName
+      # The license does not allow shipping NvFRUC.dll (design.md, task 3.5).
+      - if: github.event_name == 'push'
+        name: Installer has no NvFRUC.dll
+        run: |
+          $files = 7z l (Get-Item kit/*-setup.exe).FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          if ($files | Select-String -Quiet 'NvFRUC') { Write-Error 'NvFRUC.dll is in the installer'; exit 1 }
+          $files | Select-String '\.(exe|dll)$'
       - if: github.event_name == 'push'
         uses: actions/upload-artifact@v7
         with:

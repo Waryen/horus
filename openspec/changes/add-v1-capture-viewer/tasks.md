@@ -42,27 +42,27 @@ All code is written on macOS. A task without a tag is complete when it passes on
 
 ## 5. Capture (`crates/win`)
 
-- [ ] 5.1 Implement device listing, mode listing and hotplug notifications; verify with CI tests that injected arrival and removal notifications update the list
-- [ ] 5.2 Implement the frame-source trait with device and file implementations on the D3D11 source reader; verify in CI that a fixture delivers frames through the shared reader code (or the fallback from 1.8)
-- [ ] 5.3 Implement disconnect detection and error reporting; verify with an injected device-lost error that the stream stops with an error and the process keeps running
+- [x] 5.1 Implement device listing, mode listing and hotplug notifications; verify with CI tests that injected arrival and removal notifications update the list
+- [x] 5.2 Implement the frame-source trait with device and file implementations on the D3D11 source reader; verify in CI that a fixture delivers frames through the shared reader code (or the fallback from 1.8)
+- [x] 5.3 Implement disconnect detection and error reporting; verify with an injected device-lost error that the stream stops with an error and the process keeps running
 - [x] 5.4 Add `cargo xtask fixtures` generating the ffmpeg fixtures (30-in-60, true 60, 40 fps, 4K60 HDR10 P010) and run it in the Windows CI job; verify fixtures are generated and none are committed
-- [ ] 5.5 Add the GPU difference metric compute shader feeding cadence detection; verify the pipeline e2e test on WARP detects 30 fps on the 30-in-60 fixture and 60 fps on the true 60 fixture
+- [x] 5.5 Add the GPU difference metric compute shader feeding cadence detection; verify the pipeline e2e test on WARP detects 30 fps on the 30-in-60 fixture and 60 fps on the true 60 fixture
 
 ## 6. Video window and presentation
 
-- [ ] 6.1 Create the native video window and flip-model swapchain; verify on WARP that the file source renders offscreen and frames read back in order with frame generation off
-- [ ] 6.2 Implement aspect-preserving scaling with black bars; verify a WARP read-back test of a 16:9 frame in a 16:10 window shows bars at top and bottom
-- [ ] 6.3 Implement fullscreen on the current monitor, F11 toggle and Escape exit, restoring the previous window placement; verify with a unit test of the placement state in `core`
-- [ ] 6.4 Implement close behavior (video window close stops stream, control window close exits); verify with a unit test of the state transitions in `core`
-- [ ] 6.5 Connect capture and presentation to the control window: commands drive the pipeline, and the device list, errors and stats come from it; verify a Windows CI test drives the commands with a file source and receives `state` and `stats` events
+- [x] 6.1 Create the native video window and flip-model swapchain; verify on WARP that the file source renders offscreen and frames read back in order with frame generation off
+- [x] 6.2 Implement aspect-preserving scaling with black bars; verify a WARP read-back test of a 16:9 frame in a 16:10 window shows bars at top and bottom
+- [x] 6.3 Implement fullscreen on the current monitor, F11 toggle and Escape exit, restoring the previous window placement; verify with a unit test of the placement state in `core`
+- [x] 6.4 Implement close behavior (video window close stops stream, control window close exits); verify with a unit test of the state transitions in `core`
+- [x] 6.5 Connect capture and presentation to the control window: commands drive the pipeline, and the device list, errors and stats come from it; verify a Windows CI test drives the commands with a file source and receives `state` and `stats` events
 
 ## 7. Frame generation integration
 
 - [ ] 7.1 Wire FRUC into the pipeline with the `core` scheduler, dropping repeated frames before interpolation, and add the check to `gpu-check`; verify on WARP with a stand-in interpolator that the 30-in-60 fixture at x2 schedules 60 fps with alternating real and generated frames
-- [ ] 7.2 Detect GPU and driver support and library load failure, disabling frame generation with a reason; verify on WARP CI that frame generation reports unavailable and playback still works
-- [ ] 7.3 Handle runtime FRUC errors by turning frame generation off and keeping the stream; verify with an injected failure in a test that the stream continues
+- [x] 7.2 Detect GPU and driver support and library load failure, disabling frame generation with a reason; verify on WARP CI that frame generation reports unavailable and playback still works
+- [x] 7.3 Handle runtime FRUC errors by turning frame generation off and keeping the stream; verify with an injected failure in a test that the stream continues
 - [ ] 7.4 Count FRUC repeated frames (`bHasFrameRepetitionOccurred`), compute the added latency estimate for stats and print both in `gpu-check`; verify with the stand-in interpolator that both values reach the `stats` event
-- [ ] 7.5 Implement the multiplier fallback when the video window moves to a monitor where it no longer fits; verify with a test that forces a different refresh rate
+- [x] 7.5 Implement the multiplier fallback when the video window moves to a monitor where it no longer fits; verify with a test that forces a different refresh rate
 
 ## 8. HDR
 

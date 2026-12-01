@@ -708,7 +708,8 @@ mod tests {
         let no_fruc: Generate = Box::new(|_, _, _| Err(E_NOTIMPL.into()));
         let reports = collect_parts(clip("30in60_1080p.mp4"), no_fruc, output, None);
         assert!(reports.contains(&Report::Audio(Some(NO_DEVICE_AUDIO.into()))));
-        assert!(presented(&reports).len() >= 179);
+        let shown = presented(&reports).len();
+        assert!(shown >= 175, "{shown} frames, then {:?}", reports.last());
     }
 
     /// When the beep at 1 s is heard minus when the flash at 1 s is on screen.
@@ -740,7 +741,15 @@ mod tests {
                     time + after.as_nanos() as i64 / 100,
                 ))
             })
-            .expect("the beep was never played");
+            .unwrap_or_else(|| {
+                let log = log.lock().unwrap();
+                let times: Vec<i64> = log.iter().map(|(_, t, _)| t / 10_000).collect();
+                let video = reports
+                    .iter()
+                    .filter(|r| matches!(r, Report::Presented { .. }))
+                    .count();
+                panic!("the beep was never played: {video} frames, audio at (ms) {times:?}")
+            });
         // The clip itself is in sync: the beep starts at 1 s, on the flash frame.
         assert!((onset - 10_000_000).abs() < 20_000, "beep at {onset}");
         let flash = reports

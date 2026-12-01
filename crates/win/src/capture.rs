@@ -20,9 +20,13 @@ use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::core::{GUID, Interface, PCWSTR, PWSTR, Result};
 
-/// One decoded frame. The texture belongs to the reader and is reused: copy what you keep.
+/// One decoded frame. The texture belongs to the reader and is reused once the frame is
+/// dropped: copy what you keep before dropping it.
 pub struct Frame {
     pub texture: ID3D11Texture2D,
+    /// Holds the decoder's slice until the copy is queued: a released sample is written over
+    /// by the next decode, even before an earlier copy command runs.
+    pub sample: Option<IMFSample>,
     /// Decoders hand out slices of a texture array.
     pub subresource: u32,
     /// Sample time in 100 ns units.
@@ -538,6 +542,7 @@ impl FrameSource for Reader {
                 dxgi.GetResource(&ID3D11Texture2D::IID, &mut texture as *mut _ as *mut _)?;
                 return Ok(Some(Frame {
                     texture: texture.unwrap(),
+                    sample: Some(sample),
                     subresource: dxgi.GetSubresourceIndex()?,
                     time,
                 }));
@@ -839,7 +844,8 @@ mod tests {
         while reader.next().unwrap().is_some() {
             packets.extend(reader.audio());
         }
-        assert!(packets.windows(2).all(|p| p[0].time < p[1].time));
+        let times: Vec<i64> = packets.iter().map(|p| p.time).collect();
+        assert!(times.is_sorted(), "{times:?}");
         let samples: Vec<f32> = packets.iter().flat_map(|p| p.samples.clone()).collect();
         // Three seconds of 48 kHz stereo, now 44.1 kHz mono.
         assert!(

@@ -2,6 +2,22 @@
 
 A small Windows viewer for console capture cards, with NVIDIA frame generation. In development.
 
+## Frame generation
+
+Frame generation needs an NVIDIA RTX 20 series or newer GPU, driver 511.65 or newer, and
+`NvFRUC.dll` from the NVIDIA Optical Flow SDK. Its license does not let Horus ship the DLL,
+so the installer does not include it:
+
+1. Download the [Optical Flow SDK](https://developer.nvidia.com/optical-flow-sdk) (4.0 or newer)
+   with an NVIDIA Developer account.
+2. Find the 64-bit `NvFRUC.dll` in the extracted SDK and copy it next to `Horus.exe`
+   (by default `%LOCALAPPDATA%\Horus\`).
+3. Restart Horus.
+
+Horus only loads the DLL from its own folder or System32, never from the current directory or
+`PATH`. Without it, the control window says why frame generation is unavailable and playback
+works as usual.
+
 ## Develop
 
 `crates/core` and `ui/` build and test on macOS and Linux. The app builds and runs on Windows.
