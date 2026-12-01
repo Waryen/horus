@@ -188,6 +188,25 @@ Alternatives considered: a Windows virtual machine on the Mac (no NVIDIA GPU or 
 
 ## Spike findings
 
+### Hosted runner capabilities (task 1.8)
+
+Measured by `cargo xtask runner-probe` in the `windows` CI job (run 46652529887, `windows-latest`, 2026-12-01). The job prints the same lines on every run.
+
+| Check | Result | Consequence or fallback |
+|---|---|---|
+| D3D11 WARP device | ok, feature level 11.0 | Pipeline tests run on WARP |
+| `D3D11_CREATE_DEVICE_VIDEO_SUPPORT` on WARP | rejected | No D3D11 video processor in CI: format conversion and scaling stay in our own shaders (D6), so CI covers them |
+| Offscreen render and staging read-back | ok, exact pixel values | Pixel checks read back through a staging texture |
+| NV12 and P010 textures | create and shader sample ok | Raw frames can be uploaded and sampled |
+| Win32 window and flip-model swapchain on WARP | ok, presented | Window creation and present run in CI (offscreen read-back is still the check) |
+| H.264 1080p through the source reader on a DXGI device manager | ok, 30 of 30 frames as NV12 textures, with or without advanced video processing | File source tests use H.264 fixtures through the real reader code |
+| HEVC Main10 (4K HDR10) through the source reader | fails, `MF_E_TOPO_CODEC_NOT_FOUND` (0xC00D5212): no HEVC decoder on the runner | HDR tests use raw P010 frames (ffmpeg `-pix_fmt p010le -f rawvideo`) uploaded into P010 textures; the reader code is covered by the H.264 clips |
+
+Pitfalls seen:
+
+- Decoded 1080p textures are 1920x1088 (the decoder pads to 16-line macroblocks). The pipeline crops to the media type's frame size or display aperture.
+- Decoded luma is limited range (white is 235, not 255), so pixel checks expect video levels.
+
 ### `NvFRUC.dll` redistribution (task 3.5)
 
 **Decision: the installer does not bundle `NvFRUC.dll`. The user supplies it.**
