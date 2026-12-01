@@ -904,8 +904,14 @@ mod tests {
             samples.len(),
             reader.audio.is_some()
         );
-        // The first beep: 100 ms of 1 kHz at half scale.
-        let beep = &samples[441..4410 - 441];
+        // The beep at 1 s: 100 ms of 1 kHz at half scale. Found by its onset, since the decoder
+        // may keep the AAC encoder delay; measured 10 ms in, away from the edges.
+        let onset = 44100 / 2
+            + samples[44100 / 2..]
+                .iter()
+                .position(|x| x.abs() > 0.1)
+                .unwrap();
+        let beep = &samples[onset + 441..onset + 4410 - 441];
         assert!(
             (frequency(beep, 44100) - 1000.0).abs() < 15.0,
             "{}",

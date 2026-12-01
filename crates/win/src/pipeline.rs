@@ -728,28 +728,39 @@ mod tests {
         assert!(reports.contains(&Report::Audio(None)), "{reports:?}");
 
         let rate = 48000;
+        let second = 10_000_000;
         let log = log.lock().unwrap();
-        let (heard, onset) = log
+        let refresh: Vec<_> = reports
             .iter()
-            .filter(|(_, time, _)| *time > 5_000_000)
+            .filter(|r| matches!(r, Report::Refresh(_)))
+            .collect();
+        // When the sample at media time 1 s is heard, by the packet that holds it.
+        let heard = log
+            .iter()
             .find_map(|(written, time, samples)| {
-                let i = samples.chunks(2).position(|f| f[0].abs() > 0.1)? as u32;
-                let after = Duration::from_secs(1) * i / rate;
-                Some((
-                    *written + RECORDER_QUEUE + after,
-                    time + after.as_nanos() as i64 / 100,
-                ))
+                let len = (samples.len() / 2) as i64 * 10_000_000 / rate;
+                ((*time..time + len).contains(&second)).then(|| {
+                    *written + RECORDER_QUEUE + Duration::from_nanos((second - time) as u64 * 100)
+                })
             })
             .unwrap_or_else(|| {
                 let times: Vec<i64> = log.iter().map(|(_, t, _)| t / 10_000).collect();
-                let video = reports
-                    .iter()
-                    .filter(|r| matches!(r, Report::Presented { .. }))
-                    .count();
-                panic!("the beep was never played: {video} frames, audio at (ms) {times:?}")
+                let video = presented(&reports).len();
+                panic!("1 s never played: {video} frames, {refresh:?}, audio at (ms) {times:?}")
             });
-        // The clip itself is in sync: the beep starts at 1 s, on the flash frame.
-        assert!((onset - 10_000_000).abs() < 20_000, "beep at {onset}");
+        // The clip itself: the beep is heard with the flash. Media Foundation may keep the AAC
+        // encoder delay (21 ms), so this only checks the fixture is roughly right.
+        let onset = log
+            .iter()
+            .filter(|(_, time, _)| *time > 5_000_000)
+            .find_map(|(_, time, samples)| {
+                let i = samples.chunks(2).position(|f| f[0].abs() > 0.1)? as i64;
+                Some(time + i * 10_000_000 / rate)
+            });
+        assert!(
+            onset.is_some_and(|t| (t - second).abs() < 300_000),
+            "beep at {onset:?}"
+        );
         let flash = reports
             .iter()
             .find_map(|r| match r {
@@ -757,7 +768,7 @@ mod tests {
                     generated: false,
                     time,
                     at,
-                } if *time == 10_000_000 => Some(*at),
+                } if *time == second => Some(*at),
                 _ => None,
             })
             .expect("the flash frame was never shown");
