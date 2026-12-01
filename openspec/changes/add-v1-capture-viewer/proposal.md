@@ -13,7 +13,7 @@ Console players who capture their console (for example a PS5 through an Elgato G
 - Frame generation: the user picks a multiplier (off, x2, x3, x4). Only multipliers that fit the display refresh rate are offered.
 - HDR10: HDR sources are captured and shown in HDR on HDR displays, and mapped to SDR on SDR displays. Frame generation also works with HDR sources.
 - Live stats in the control window: input fps, detected game fps, output fps, estimated added latency and repeated-frame count.
-- Project tooling: unit tests with a coverage gate, pipeline end-to-end tests on generated fixtures, a local GPU check before release, trunk-based development on `dev`, and an automated version, tag and GitHub Release on merge to `main`.
+- Project tooling: unit tests with a coverage gate, pipeline end-to-end tests on generated fixtures, development on macOS with CI building the Windows executables, a GPU check on the Windows PC before release, trunk-based development on `dev`, and an automated version, tag and GitHub Release on merge to `main`.
 
 ## Capabilities
 
@@ -34,5 +34,6 @@ None. This is the first change in the project.
 - New codebase: a Rust workspace (pure-logic `core` crate, Windows-specific `win` crate, Tauri app) and a React UI.
 - Dependencies: Windows APIs (Media Foundation, Direct3D 11, WASAPI) through `windows-rs`, the NVIDIA Optical Flow SDK FRUC library (`NvFRUC.dll`), Tauri 2, React.
 - Requirements: Windows 10 or 11, NVIDIA Turing (RTX 20) or newer GPU with driver 511.65 or later for frame generation. Development target: RTX 4070 Super with an Elgato Game Capture 4K S.
+- Development on macOS. Hardware behavior is checked by running CI-built executables on a Windows PC.
 - Public GitHub repository with GitHub Actions on hosted runners. Releases are unsigned Windows installers in V1.
 - Open licensing check: whether `NvFRUC.dll` may be bundled in the installer.

@@ -10,7 +10,7 @@ Constraints that shape the approach:
 - A capture card only delivers finished pixels. Game-engine frame generation (DLSS Frame Generation through Streamline) needs motion vectors and depth from the game, so it cannot be used.
 - The NVIDIA FRUC library (Optical Flow SDK 4.0 and later) interpolates between two frames at any timestamp, uses the GPU optical flow hardware plus CUDA, works with Direct3D 11 textures, and accepts only 8-bit NV12 or ARGB surfaces. It needs a Turing or newer GPU and driver 511.65 or later. When an interpolated frame misses its quality bar it returns the previous frame and sets `bHasFrameRepetitionOccurred`.
 - Consoles keep a fixed HDMI refresh rate. A 30 fps PS5 game arrives in a 60 Hz signal with every frame repeated twice.
-- The developer works on macOS. The app builds and runs only on Windows.
+- All development happens on an Intel Mac. The app builds and runs only on Windows, and the maintainer runs the executables on a Windows PC.
 - The repository is public on GitHub. Hosted runners are free for public repositories but have no NVIDIA GPU and no capture device.
 
 ## Goals / Non-Goals
@@ -62,7 +62,7 @@ crates/win/    Media Foundation capture, D3D11 rendering and shaders, WASAPI
                audio, FRUC bindings
 src-tauri/     Tauri commands and events, thin glue between UI and pipeline
 ui/            React control window
-xtask/         developer tasks (gpu-check, fixture generation)
+xtask/         developer tasks (fixtures, probe, spike-fruc, gpu-check)
 ```
 
 `core` builds and tests on Linux, so most logic is tested on the cheapest runner. Windows APIs come through `windows-rs`, Microsoft's official Rust crate. Existing camera crates (for example `nokhwa`) are not used because they hand back CPU buffers.
@@ -119,21 +119,23 @@ The UI holds no pipeline logic. React calls Tauri commands (`list_devices`, `set
 ### D9. Testing
 
 ```
-every push to dev (hosted, free)          before a release (developer PC)
+every push to dev (hosted, free)          before a release (Windows PC)
 +----------------------------------+      +----------------------------------+
-| ubuntu:  core unit + coverage    |      | cargo xtask gpu-check            |
+| ubuntu:  core unit + coverage    |      | xtask.exe gpu-check (from CI)    |
 |          React Vitest            |      |  FRUC x2/x3 frame count, timing  |
 | windows: build, clippy,          |      |  HDR + dither banding metric     |
 |          WARP shader tests,      |      |  ms per frame at 1080p and 4K    |
-|          pipeline e2e (fixtures) |      |  real PS5 clips (never in git)   |
+|          pipeline e2e (fixtures),|      |  real PS5 clips (never in git)   |
+|          test kit upload         |      | manual session with the app      |
 +----------------------------------+      +----------------------------------+
 ```
 
 - Unit tests: `cargo-llvm-cov` on `core` with a gate of 75% line coverage. Coverage on `win` is reported without a gate (FFI and COM glue cannot be meaningfully covered on hosted CI). Vitest covers React components and the command and event client.
 - Pipeline end-to-end tests run on `windows-latest` with D3D11 on WARP (the software rasterizer): file source, cadence, presentation scheduling with frame generation off, HDR conversion shaders, and read-back of frame counts, timestamps and pixel checks.
-- Fixtures are generated in CI with ffmpeg from a test pattern with a known moving object: 1080p60 with 30 fps content repeated, true 1080p60, 40 fps content, and 4K60 HDR10 P010. No binary fixtures or game footage in git.
+- Fixtures are generated in CI with ffmpeg from a test pattern with a known moving object: 1080p60 with 30 fps content repeated, true 1080p60, 40 fps content, and 4K60 HDR10 P010. No binary fixtures or game footage in git. Where the hosted runner cannot decode a clip (HEVC Main10 is the likely case), tests use raw NV12 or P010 frames instead.
+- Hosted CI has no NVIDIA GPU, capture device or audio output. Tests use stand-ins: injected device and error events, a stand-in interpolator, a forced refresh rate, and A/V offset computed from timestamps.
 - UI end-to-end tests (`tauri-driver`) are left out. The UI is small, and component tests plus command tests cover it.
-- GPU checks run locally with `cargo xtask gpu-check`, not on a self-hosted runner, because a self-hosted runner on a public repository would run fork PR code on the developer's PC. The result is recorded in the release PR through a template checkbox.
+- GPU checks run on the Windows PC with the CI-built `xtask.exe gpu-check`, not on a self-hosted runner, because a self-hosted runner on a public repository would run fork PR code on that PC. The result is recorded in the release PR through a template checkbox.
 
 ### D10. Branching and CI triggers
 
@@ -149,10 +151,10 @@ commit --push--> dev (trunk, unprotected) --> CI on push
 ```
 
 - Commits go straight to `dev`. CI runs on `push` to `dev` and on `pull_request` (for outside contributors).
-- An optional local `pre-push` hook runs `cargo fmt --check`, `clippy` and `core` tests.
+- An optional local `pre-push` hook runs `cargo fmt --check`, `clippy` (Windows code through `scripts/check-windows.sh`) and `core` tests.
 - `dev` merges into `main` with a merge commit, so the branches never diverge.
 - Dependabot sets `target-branch: dev`. The PR template reminds contributors to target `dev`.
-- Workflow speed: `Swatinem/rust-cache`, path filters (skip Windows jobs for UI-only changes) and `concurrency` with `cancel-in-progress`.
+- Workflow speed: `Swatinem/rust-cache`, path filters (skip Windows jobs for changes to docs and plans only, so the test kit stays current) and `concurrency` with `cancel-in-progress`.
 
 ### D11. Automated release on merge to main (option A)
 
@@ -168,6 +170,21 @@ push to main
 The version lives only in git tags. Repository files keep `0.0.0-dev`, so CI never commits back and `main` never diverges from `dev`. Before 1.0, `feat` and breaking changes bump the minor version, and `fix` bumps the patch version. A CI job on push to `dev` flags non-conventional commit messages, since nobody reviews commits.
 
 Alternatives considered: CI commits the bump to `main` and back-merges into `dev` (more machinery, with conflict risk). `release-please` and `semantic-release` (built around their own release PR on the default branch, which would add a second PR).
+
+### D12. Development loop from macOS
+
+| Code | Written and checked on the Mac | Built and tested | Run for real |
+|---|---|---|---|
+| `core`, `ui` | build and tests | CI | Windows PC |
+| `win`, `xtask` hardware commands | type check and `clippy` for `x86_64-pc-windows-msvc` | CI on `windows-latest` | Windows PC |
+| `src-tauri` | format only | CI on `windows-latest` | Windows PC |
+
+- The type check needs no linker or Windows SDK for `win` and `xtask`. `src-tauri` is left to CI, since its build script may need Windows tools.
+- The Windows PC needs no developer tools. CI uploads a test kit (installer, `xtask.exe`, fixtures), downloaded from the Actions run. `NvFRUC.dll` is added by hand on that PC.
+- Whatever runs on the Windows PC leaves something to send back: `xtask.exe` commands write a report file next to themselves, and the app writes a log in its app data directory.
+- Hardware checks are grouped into a few checkpoints (tasks 2.3, 3.6, 9.4, 12.2) to limit round trips. The two spike checkpoints come early because their results can change the design.
+
+Alternatives considered: a Windows virtual machine on the Mac (no NVIDIA GPU or optical flow hardware, so the hardware checks would still need the PC). A self-hosted runner on the Windows PC (see D9).
 
 ## Spike findings
 
@@ -194,7 +211,9 @@ Not checked: the PDF copy (not readable) and any license or redistributable list
 - [`NvFRUC.dll` redistribution may not be allowed] → License check in spike 2. If not allowed, the app loads the DLL from a user-chosen path and documents how to obtain it.
 - [Unsigned installer triggers SmartScreen warnings] → Accepted for V1. SHA-256 checksums with every release.
 - [Commits go to `dev` without review, so `dev` can break] → CI on push, fix forward, and the optional pre-push hook.
-- [Development happens on macOS] → `core` and the UI develop and test on macOS. Windows-specific work needs the Windows PC.
+- [Windows code cannot run on the Mac] → Type check locally, test in CI, and run the CI-built executables on the Windows PC (D12).
+- [The hosted runner may not support what the pipeline tests need (WARP video, Media Foundation decoders)] → Probed first (task 1.8), with raw frames as the fallback.
+- [A problem seen only on hardware costs a round trip through the maintainer, with no debugger] → Report files and app logs, and early spike checkpoints.
 
 ## Migration Plan
 
