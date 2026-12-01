@@ -427,10 +427,11 @@ mod tests {
         commands::set_source(handle.clone(), handle.state(), "4ks".into()).unwrap();
         commands::set_capture_mode(handle.clone(), handle.state(), HD).unwrap();
         wait("state", &|s| s["streaming"] == true);
-        let stats = wait("stats", &|s| s["gameFps"] == 30);
-        assert!(stats["captureFps"].as_f64().unwrap() > 0.0, "{stats}");
+        // Detection updates the state first; the next stats carry it.
         let state = wait("state", &|s| s["gameFps"] == 30);
         assert_eq!(state["outputSize"], serde_json::json!([1280, 720]));
+        let stats = wait("stats", &|s| s["gameFps"] == 30);
+        assert!(stats["captureFps"].as_f64().unwrap() > 0.0, "{stats}");
 
         commands::stop(handle.clone(), handle.state()).unwrap();
         wait("stats", &|s| s.is_null());
