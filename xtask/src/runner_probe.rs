@@ -33,6 +33,12 @@ pub fn run(fixtures: &Path, report: &Path) -> std::result::Result<(), String> {
                 Ok(px) => format!("offscreen read-back: ok, cleared pixel {px:02x?}"),
                 Err(e) => format!("offscreen read-back: FAIL {e}"),
             });
+            for (name, format) in [("NV12", DXGI_FORMAT_NV12), ("P010", DXGI_FORMAT_P010)] {
+                line(format!(
+                    "{name} texture: {}",
+                    texture_support(&device, format)
+                ));
+            }
             line(match window_swapchain(&device) {
                 Ok(()) => "window + flip swapchain: ok, presented".into(),
                 Err(e) => format!("window + flip swapchain: FAIL {e}"),
@@ -118,6 +124,33 @@ fn render_readback(device: &ID3D11Device, context: &ID3D11DeviceContext) -> Resu
         let px = read_back(device, context, &target, 0)?;
         Ok([px[0], px[1], px[2], px[3]])
     }
+}
+
+/// What a raw-frame fallback needs: upload into the format and sample it in a shader.
+fn texture_support(device: &ID3D11Device, format: DXGI_FORMAT) -> String {
+    let support = unsafe { device.CheckFormatSupport(format) }.unwrap_or(0) as i32;
+    let has = |f: D3D11_FORMAT_SUPPORT| support & f.0 != 0;
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: 64,
+        Height: 64,
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+        ..Default::default()
+    };
+    let created = unsafe { device.CreateTexture2D(&desc, None, None) };
+    format!(
+        "texture2d {}, shader sample {}, create {}",
+        has(D3D11_FORMAT_SUPPORT_TEXTURE2D),
+        has(D3D11_FORMAT_SUPPORT_SHADER_SAMPLE),
+        if created.is_ok() { "ok" } else { "FAIL" }
+    )
 }
 
 /// Copies one subresource to a staging texture and returns its first row's bytes.
@@ -217,8 +250,10 @@ fn decode(
                 let row = read_back(device, context, &texture, dxgi.GetSubresourceIndex()?)?;
                 // Row 0 of the luma plane crosses the full-height white bar.
                 luma = Some(if desc.Format == DXGI_FORMAT_P010 {
-                    row.chunks_exact(2)
-                        .map(|c| u16::from_le_bytes([c[0], c[1]]) >> 6)
+                    row.as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c) >> 6)
                         .max()
                 } else {
                     row.iter().map(|&b| b as u16).max()
